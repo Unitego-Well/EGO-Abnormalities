@@ -1,13 +1,40 @@
 package org.unitego.abnormalities;
 
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.common.NeoForge;
 import org.junit.jupiter.api.Test;
 import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent;
+import org.unitego.seedoflight.api.containment.GatherWorkProgramsEvent;
+
+import java.util.HashSet;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class CatalogEntitiesTest {
+	@Test
+	void regularWorkExcludesToolsAndUnlocksAllCatalogBlueprints() {
+		var programs = NeoForge.EVENT_BUS.post(new GatherWorkProgramsEvent()).defaults();
+		assertEquals(68, programs.size());
+		assertFalse(programs.containsKey(Identifier.parse("lobecorp:theresia")));
+		int blueprints = 0;
+		for (var profile : GatherAbnormalitiesEvent.collect()) {
+			var program = programs.get(profile.id());
+			if (program == null) {
+				assertTrue(profile.blueprints().isEmpty());
+				continue;
+			}
+			assertEquals(profile.boxes(), program.boxes());
+			assertEquals(4, program.preferences().size());
+			var unlocked = new HashSet<Identifier>();
+			for (var stage : program.stages()) unlocked.addAll(stage.blueprints());
+			assertEquals(profile.blueprints().keySet(), unlocked);
+			blueprints += unlocked.size();
+		}
+		assertEquals(129, blueprints);
+	}
+
 	@Test
 	void catalogRegistersWithoutFacilitiesOrGear() {
 		var mods = ModList.get();

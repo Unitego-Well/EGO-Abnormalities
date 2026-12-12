@@ -10,7 +10,9 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent;
 import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent.Profile;
+import org.unitego.seedoflight.api.containment.GatherWorkProgramsEvent;
 import org.unitego.seedoflight.api.containment.ResearchBlueprint;
+import org.unitego.seedoflight.api.containment.WorkProgram;
 
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -19,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 @Mod("ego_abnormalities")
@@ -27,9 +30,10 @@ public final class Abnormalities {
 		var catalog = load();
 		if (!ModList.get().isLoaded("lobecorp")) CatalogEntities.init(bus, catalog.visuals());
 		NeoForge.EVENT_BUS.addListener((GatherAbnormalitiesEvent event) -> catalog.profiles().forEach(event::register));
+		NeoForge.EVENT_BUS.addListener((GatherWorkProgramsEvent event) -> catalog.programs().forEach(event::register));
 	}
 
-	record Catalog(List<Profile> profiles, List<CatalogEntities.Visual> visuals) {}
+	record Catalog(List<Profile> profiles, List<CatalogEntities.Visual> visuals, Map<Identifier, WorkProgram> programs) {}
 
 	static Catalog load() {
 		var resource = Abnormalities.class.getResourceAsStream("/data/ego_abnormalities/catalog/abnormalities.json");
@@ -38,15 +42,29 @@ public final class Abnormalities {
 			if (root.get("schema_version").getAsInt() != 1) throw new IllegalArgumentException("Unsupported catalog schema");
 			var profiles = new ArrayList<Profile>();
 			var visuals = new ArrayList<CatalogEntities.Visual>();
+			var programs = new HashMap<Identifier, WorkProgram>();
 			for (var value : root.getAsJsonArray("entries")) {
 				var entry = value.getAsJsonObject();
-				profiles.add(read(entry));
+				var profile = read(entry);
+				profiles.add(profile);
+				if (!entry.get("kind").getAsString().equals("TOOL")) {
+					programs.put(profile.id(), program(entry, profile));
+				}
 				if (entry.has("stand_in")) visuals.add(CatalogEntities.Visual.read(entry));
 			}
-			return new Catalog(List.copyOf(profiles), List.copyOf(visuals));
+			return new Catalog(List.copyOf(profiles), List.copyOf(visuals), Map.copyOf(programs));
 		} catch (IOException exception) {
 			throw new UncheckedIOException(exception);
 		}
+	}
+
+	private static WorkProgram program(JsonObject entry, Profile profile) {
+		var preferences = new HashMap<Identifier, Double>();
+		var chances = entry.getAsJsonObject("work").getAsJsonObject("preferences");
+		chances.entrySet().forEach(chance -> preferences.put(Identifier.fromNamespaceAndPath("lobecorp", chance.getKey()),
+				chance.getValue().getAsDouble()));
+		var stages = WorkProgram.Stage.CODEC.listOf().parse(JsonOps.INSTANCE, entry.get("research_stages")).getOrThrow();
+		return new WorkProgram(profile.boxes(), preferences, stages, 1, 1, true);
 	}
 
 	private static Profile read(JsonObject entry) {
