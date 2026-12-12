@@ -11,22 +11,20 @@ java.withSourcesJar()
 
 val modId = providers.gradleProperty("modId").get()
 val seedVersion = providers.gradleProperty("seedVersion").orNull
-val curiosVersion = providers.gradleProperty("curiosVersion").orNull
+val geckoVersion = providers.gradleProperty("geckoVersion").get()
 
 repositories {
     mavenLocal()
     mavenCentral()
-    if (curiosVersion != null) {
-        exclusiveContent {
-            forRepository { maven("https://maven.theillusivec4.top/") }
-            filter { includeGroup("top.theillusivec4.curios") }
-        }
+    exclusiveContent {
+        forRepository { maven("https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/") }
+        filter { includeGroup("com.geckolib") }
     }
 }
 
 dependencies {
     if (seedVersion != null) api("org.unitego:SeedOfLight:$seedVersion")
-    if (curiosVersion != null) implementation("top.theillusivec4.curios:curios-neoforge:$curiosVersion")
+    implementation("com.geckolib:geckolib-neoforge-26.1.2:$geckoVersion")
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -57,7 +55,7 @@ neoForge {
 tasks.processResources {
     val metadata = mapOf("version" to project.version.toString(), "modId" to modId,
         "displayName" to providers.gradleProperty("displayName").get(),
-        "seedVersion" to seedVersion.orEmpty(), "curiosVersion" to curiosVersion.orEmpty())
+        "seedVersion" to seedVersion.orEmpty(), "geckoVersion" to geckoVersion)
     inputs.properties(metadata)
     filesMatching("META-INF/neoforge.mods.toml") { expand(metadata) }
 }

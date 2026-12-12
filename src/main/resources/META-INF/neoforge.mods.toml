@@ -24,3 +24,10 @@ type="required"
 versionRange="[${seedVersion},0.2.0)"
 ordering="AFTER"
 side="BOTH"
+
+[[dependencies.${modId}]]
+modId="geckolib"
+type="required"
+versionRange="[${geckoVersion},6)"
+ordering="AFTER"
+side="BOTH"

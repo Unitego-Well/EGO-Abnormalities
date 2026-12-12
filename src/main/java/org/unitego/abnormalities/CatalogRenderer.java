@@ -25,6 +25,7 @@ public final class CatalogRenderer extends EntityRenderer<StandIn, CatalogRender
 	@SubscribeEvent
 	public static void register(EntityRenderersEvent.RegisterRenderers event) {
 		for (var type : CatalogEntities.types()) event.registerEntityRenderer(type.get(), CatalogRenderer::new);
+		CatalogEntities.ANIMATED.forEach((signature, type) -> event.registerEntityRenderer(type.get(), context -> new SpecimenRenderer(context, signature)));
 	}
 
 	private CatalogRenderer(EntityRendererProvider.Context context) {

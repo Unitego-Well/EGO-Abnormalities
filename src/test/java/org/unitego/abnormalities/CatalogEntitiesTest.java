@@ -1,5 +1,6 @@
 package org.unitego.abnormalities;
 
+import com.google.gson.JsonParser;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.neoforged.fml.ModList;
@@ -10,7 +11,12 @@ import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent;
 import org.unitego.seedoflight.api.containment.GatherWorkProgramsEvent;
 import org.unitego.seedoflight.api.containment.WorkRisk;
 
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -68,9 +74,47 @@ class CatalogEntitiesTest {
 		assertFalse(mods.isLoaded("ego_curios"));
 		assertFalse(mods.isLoaded("ego_equipment"));
 		assertEquals(85, GatherAbnormalitiesEvent.collect().size());
-		assertEquals(85, CatalogEntities.types().size());
+		assertEquals(83, CatalogEntities.types().size());
+		assertEquals(2, CatalogEntities.ANIMATED.size());
 		for (var profile : GatherAbnormalitiesEvent.collect()) assertTrue(BuiltInRegistries.ENTITY_TYPE.containsKey(profile.id()));
 		for (var type : CatalogEntities.types()) assertSame(type.get(), BuiltInRegistries.ENTITY_TYPE.getValue(type.getId()));
-		for (var model : Abnormalities.load().visuals()) assertTrue(BuiltInRegistries.ENTITY_TYPE.containsKey(model.proxy()));
+		for (var model : Abnormalities.load().visuals()) {
+			if (model.proxy() == null) assertTrue(CatalogEntities.ANIMATED.containsKey(CatalogEntities.Signature.from(model.id())));
+			else assertTrue(BuiltInRegistries.ENTITY_TYPE.containsKey(model.proxy()));
+		}
+	}
+
+	@Test
+	void phaseChangeOccursOnceAfterTheOuterDamageScope() {
+		var scope = new AnimatedSpecimen.DamageScope();
+		var outer = scope.enter(true);
+		assertFalse(scope.lethal(3));
+		var inner = scope.enter(true);
+		assertTrue(scope.lethal(0));
+		assertFalse(scope.exit(inner));
+		assertTrue(scope.lethal(-12));
+		assertTrue(scope.exit(outer));
+		var bypass = scope.enter(false);
+		assertFalse(scope.lethal(0));
+		assertFalse(scope.exit(bypass));
+	}
+
+	@Test
+	void modelsTexturesAndAnimationClipsShipWithTheStandaloneProvider() throws IOException {
+		var root = "/assets/lobecorp/geckolib/";
+		var clips = Map.of("training_rabbits", List.of("animation.training_rabbits.new"),
+				"the_queen_of_hatred", List.of("idle", "walk", "attack"), "the_queen_of_hatred_snake", List.of("idle", "move", "charge"));
+		for (var entry : clips.entrySet()) {
+			var name = entry.getKey();
+			assertNotNull(getClass().getResource(root + "textures/entity/" + name + ".png"));
+			assertNotNull(getClass().getResource(root + "models/entity/" + name + ".geo.json"));
+			try (var stream = getClass().getResourceAsStream(root + "animations/entity/" + name + ".animation.json")) {
+				assertNotNull(stream);
+				var animations = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
+						.getAsJsonObject().getAsJsonObject("animations");
+				for (var clip : entry.getValue()) assertTrue(animations.has(clip), clip);
+			}
+		}
+		assertNotNull(getClass().getResource(root + "textures/entity/the_queen_of_hatred_hysterical.png"));
 	}
 }
