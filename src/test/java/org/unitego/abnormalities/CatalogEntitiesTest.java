@@ -7,6 +7,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import org.junit.jupiter.api.Test;
 import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent;
 import org.unitego.seedoflight.api.containment.GatherWorkProgramsEvent;
+import org.unitego.seedoflight.api.containment.WorkRisk;
 
 import java.util.HashSet;
 
@@ -36,6 +37,15 @@ class CatalogEntitiesTest {
 	}
 
 	@Test
+	void workRiskFollowsTheCatalogEvenWithoutContainment() {
+		var programs = NeoForge.EVENT_BUS.post(new GatherWorkProgramsEvent()).defaults();
+		var risk = programs.get(Identifier.parse("lobecorp:der_freischutz")).risk();
+		assertEquals(3, risk.counter());
+		assertEquals(3.5F, risk.retaliation().get(WorkRisk.Channel.EROSION));
+		assertEquals(39, programs.values().stream().filter(program -> program.risk().escapable() && program.risk().counter() > 0).count());
+	}
+
+	@Test
 	void catalogRegistersWithoutFacilitiesOrGear() {
 		var mods = ModList.get();
 		assertTrue(mods.isLoaded("seed_of_light"));
@@ -44,7 +54,8 @@ class CatalogEntitiesTest {
 		assertFalse(mods.isLoaded("ego_curios"));
 		assertFalse(mods.isLoaded("ego_equipment"));
 		assertEquals(85, GatherAbnormalitiesEvent.collect().size());
-		assertEquals(83, CatalogEntities.types().size());
+		assertEquals(85, CatalogEntities.types().size());
+		for (var profile : GatherAbnormalitiesEvent.collect()) assertTrue(BuiltInRegistries.ENTITY_TYPE.containsKey(profile.id()));
 		for (var type : CatalogEntities.types()) assertSame(type.get(), BuiltInRegistries.ENTITY_TYPE.getValue(type.getId()));
 		for (var model : Abnormalities.load().visuals()) assertTrue(BuiltInRegistries.ENTITY_TYPE.containsKey(model.proxy()));
 	}

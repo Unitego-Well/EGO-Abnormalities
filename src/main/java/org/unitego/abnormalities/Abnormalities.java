@@ -12,7 +12,9 @@ import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent;
 import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent.Profile;
 import org.unitego.seedoflight.api.containment.GatherWorkProgramsEvent;
 import org.unitego.seedoflight.api.containment.ResearchBlueprint;
+import org.unitego.seedoflight.api.containment.WorkIncidentEvent;
 import org.unitego.seedoflight.api.containment.WorkProgram;
+import org.unitego.seedoflight.api.containment.WorkRisk;
 
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -28,7 +30,12 @@ import java.util.Objects;
 public final class Abnormalities {
 	public Abnormalities(IEventBus bus) {
 		var catalog = load();
-		if (!ModList.get().isLoaded("lobecorp")) CatalogEntities.init(bus, catalog.visuals());
+		if (!ModList.get().isLoaded("lobecorp")) {
+			CatalogEntities.init(bus, catalog.visuals());
+			NeoForge.EVENT_BUS.addListener((WorkIncidentEvent event) -> {
+				if (event.specimen() instanceof CatalogEntities.StandIn specimen) specimen.escaped(event.escaped());
+			});
+		}
 		NeoForge.EVENT_BUS.addListener((GatherAbnormalitiesEvent event) -> catalog.profiles().forEach(event::register));
 		NeoForge.EVENT_BUS.addListener((GatherWorkProgramsEvent event) -> catalog.programs().forEach(event::register));
 	}
@@ -50,7 +57,7 @@ public final class Abnormalities {
 				if (!entry.get("kind").getAsString().equals("TOOL")) {
 					programs.put(profile.id(), program(entry, profile));
 				}
-				if (entry.has("stand_in")) visuals.add(CatalogEntities.Visual.read(entry));
+				visuals.add(CatalogEntities.Visual.read(entry));
 			}
 			return new Catalog(List.copyOf(profiles), List.copyOf(visuals), Map.copyOf(programs));
 		} catch (IOException exception) {
@@ -64,7 +71,10 @@ public final class Abnormalities {
 		chances.entrySet().forEach(chance -> preferences.put(Identifier.fromNamespaceAndPath("lobecorp", chance.getKey()),
 				chance.getValue().getAsDouble()));
 		var stages = WorkProgram.Stage.CODEC.listOf().parse(JsonOps.INSTANCE, entry.get("research_stages")).getOrThrow();
-		return new WorkProgram(profile.boxes(), preferences, stages, 1, 1, true);
+		var work = entry.getAsJsonObject("work");
+		work.add("escapable", entry.get("escapable"));
+		var risk = WorkRisk.CODEC.parse(JsonOps.INSTANCE, work).getOrThrow();
+		return new WorkProgram(profile.boxes(), preferences, stages, 1, 1, true, risk);
 	}
 
 	private static Profile read(JsonObject entry) {
