@@ -1,0 +1,68 @@
+package org.unitego.abnormalities;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.mojang.serialization.JsonOps;
+import net.minecraft.resources.Identifier;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModList;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent;
+import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent.Profile;
+import org.unitego.seedoflight.api.containment.ResearchBlueprint;
+
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Objects;
+
+@Mod("ego_abnormalities")
+public final class Abnormalities {
+	public Abnormalities(IEventBus bus) {
+		var catalog = load();
+		if (!ModList.get().isLoaded("lobecorp")) CatalogEntities.init(bus, catalog.visuals());
+		NeoForge.EVENT_BUS.addListener((GatherAbnormalitiesEvent event) -> catalog.profiles().forEach(event::register));
+	}
+
+	record Catalog(List<Profile> profiles, List<CatalogEntities.Visual> visuals) {}
+
+	static Catalog load() {
+		var resource = Abnormalities.class.getResourceAsStream("/data/ego_abnormalities/catalog/abnormalities.json");
+		try (var reader = new InputStreamReader(Objects.requireNonNull(resource, "Missing catalog"), StandardCharsets.UTF_8)) {
+			var root = JsonParser.parseReader(reader).getAsJsonObject();
+			if (root.get("schema_version").getAsInt() != 1) throw new IllegalArgumentException("Unsupported catalog schema");
+			var profiles = new ArrayList<Profile>();
+			var visuals = new ArrayList<CatalogEntities.Visual>();
+			for (var value : root.getAsJsonArray("entries")) {
+				var entry = value.getAsJsonObject();
+				profiles.add(read(entry));
+				if (entry.has("stand_in")) visuals.add(CatalogEntities.Visual.read(entry));
+			}
+			return new Catalog(List.copyOf(profiles), List.copyOf(visuals));
+		} catch (IOException exception) {
+			throw new UncheckedIOException(exception);
+		}
+	}
+
+	private static Profile read(JsonObject entry) {
+		var species = Identifier.fromNamespaceAndPath("lobecorp", entry.get("id").getAsString());
+		var equipment = entry.getAsJsonObject("equipment");
+		var gifts = equipment == null || !equipment.has("curios") ? List.<Identifier>of()
+				: Identifier.CODEC.listOf().parse(JsonOps.INSTANCE, equipment.get("curios")).getOrThrow();
+		var recipes = new HashMap<Identifier, ResearchBlueprint>();
+		for (var value : entry.getAsJsonArray("blueprints")) {
+			var recipe = value.getAsJsonObject();
+			var id = Identifier.parse(recipe.get("id").getAsString());
+			recipe.addProperty("abnormality", species.toString());
+			if (recipes.putIfAbsent(id, ResearchBlueprint.CODEC.parse(JsonOps.INSTANCE, recipe).getOrThrow()) != null) {
+				throw new IllegalArgumentException("Duplicate blueprint: " + id);
+			}
+		}
+		return new Profile(species, entry.getAsJsonObject("work").get("boxes").getAsInt(), gifts, recipes);
+	}
+}
