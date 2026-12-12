@@ -54,6 +54,7 @@ class CatalogEntitiesTest {
 		var programs = NeoForge.EVENT_BUS.post(new GatherWorkProgramsEvent()).defaults();
 		var risk = programs.get(Identifier.parse("lobecorp:der_freischutz")).risk();
 		assertEquals(3, risk.counter());
+		assertEquals(3, risk.rating());
 		assertEquals(3.5F, risk.retaliation().get(WorkRisk.Channel.EROSION));
 		assertEquals(39, programs.values().stream().filter(program -> program.risk().escapable() && program.risk().counter() > 0).count());
 	}
