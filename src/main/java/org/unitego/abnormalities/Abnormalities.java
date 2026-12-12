@@ -10,8 +10,10 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent;
 import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent.Profile;
+import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent;
 import org.unitego.seedoflight.api.containment.GatherWorkProgramsEvent;
 import org.unitego.seedoflight.api.containment.ResearchBlueprint;
+import org.unitego.seedoflight.api.containment.ToolProgram;
 import org.unitego.seedoflight.api.containment.WorkIncidentEvent;
 import org.unitego.seedoflight.api.containment.WorkProgram;
 import org.unitego.seedoflight.api.containment.WorkRisk;
@@ -23,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -38,9 +41,11 @@ public final class Abnormalities {
 		}
 		NeoForge.EVENT_BUS.addListener((GatherAbnormalitiesEvent event) -> catalog.profiles().forEach(event::register));
 		NeoForge.EVENT_BUS.addListener((GatherWorkProgramsEvent event) -> catalog.programs().forEach(event::register));
+		NeoForge.EVENT_BUS.addListener((GatherToolProgramsEvent event) -> catalog.tools().forEach(event::register));
 	}
 
-	record Catalog(List<Profile> profiles, List<CatalogEntities.Visual> visuals, Map<Identifier, WorkProgram> programs) {}
+	record Catalog(List<Profile> profiles, List<CatalogEntities.Visual> visuals, Map<Identifier, WorkProgram> programs,
+	               Map<Identifier, ToolProgram> tools) {}
 
 	static Catalog load() {
 		var resource = Abnormalities.class.getResourceAsStream("/data/ego_abnormalities/catalog/abnormalities.json");
@@ -50,16 +55,22 @@ public final class Abnormalities {
 			var profiles = new ArrayList<Profile>();
 			var visuals = new ArrayList<CatalogEntities.Visual>();
 			var programs = new HashMap<Identifier, WorkProgram>();
+			var tools = new HashMap<Identifier, ToolProgram>();
 			for (var value : root.getAsJsonArray("entries")) {
 				var entry = value.getAsJsonObject();
 				var profile = read(entry);
 				profiles.add(profile);
-				if (!entry.get("kind").getAsString().equals("TOOL")) {
+				if (entry.get("kind").getAsString().equals("TOOL")) {
+					var tool = entry.getAsJsonObject("tool");
+					tool.add("research_stages", entry.get("research_stages"));
+					if (tool.has("effect")) tool.addProperty("effect", "lobecorp:" + tool.get("effect").getAsString().toLowerCase(Locale.ROOT));
+					tools.put(profile.id(), ToolProgram.CODEC.parse(JsonOps.INSTANCE, tool).getOrThrow());
+				} else {
 					programs.put(profile.id(), program(entry, profile));
 				}
 				visuals.add(CatalogEntities.Visual.read(entry));
 			}
-			return new Catalog(List.copyOf(profiles), List.copyOf(visuals), Map.copyOf(programs));
+			return new Catalog(List.copyOf(profiles), List.copyOf(visuals), Map.copyOf(programs), Map.copyOf(tools));
 		} catch (IOException exception) {
 			throw new UncheckedIOException(exception);
 		}

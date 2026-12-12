@@ -6,6 +6,7 @@ import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import org.junit.jupiter.api.Test;
 import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent;
+import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent;
 import org.unitego.seedoflight.api.containment.GatherWorkProgramsEvent;
 import org.unitego.seedoflight.api.containment.WorkRisk;
 
@@ -34,6 +35,18 @@ class CatalogEntitiesTest {
 			blueprints += unlocked.size();
 		}
 		assertEquals(129, blueprints);
+	}
+
+	@Test
+	void toolsHaveSeparateStagesAndNeverProduceRegularBoxes() {
+		var tools = NeoForge.EVENT_BUS.post(new GatherToolProgramsEvent()).defaults();
+		var work = NeoForge.EVENT_BUS.post(new GatherWorkProgramsEvent()).defaults();
+		assertEquals(17, tools.size());
+		assertEquals(9, tools.values().stream().filter(tool -> tool.effect().isPresent()).count());
+		tools.forEach((species, tool) -> {
+			assertFalse(work.containsKey(species));
+			assertEquals(3, tool.stages().size());
+		});
 	}
 
 	@Test
