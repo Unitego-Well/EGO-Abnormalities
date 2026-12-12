@@ -1,0 +1,203 @@
+package org.unitego.abnormalities;
+
+import com.mojang.serialization.Codec;
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.effect.MobEffectCategory;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
+import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
+
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+final class QueenCombat {
+	private static final Codec<Map<Identifier, Long>> COOLDOWNS = Codec.unboundedMap(Identifier.CODEC, Codec.LONG);
+	private final AnimatedSpecimen queen;
+	private final QueenLines lines = new QueenLines();
+	private final EnumMap<QueenSkill, Long> cooldowns = new EnumMap<>(QueenSkill.class);
+	private final int[] weights = new int[QueenSkill.ALL.size()];
+	private QueenSkill active;
+	private UUID victim;
+	private long started;
+	private long combatStart = -1;
+	private long nextDecision;
+	private long nextLine;
+	private boolean entryBurst;
+	private int burstCount;
+	private UUID marked;
+	private long markUntil;
+
+	QueenCombat(AnimatedSpecimen queen) { this.queen = queen; }
+
+	void interrupt() {
+		active = null;
+		victim = null;
+		combatStart = -1;
+		burstCount = 0;
+	}
+
+	void transition() {
+		interrupt();
+		entryBurst = queen.phase() == 2;
+		lines.say(queen, entryBurst ? "phase_two_transition" : "phase_three_transition", true);
+	}
+
+	private long readyAt(QueenSkill skill) {
+		return Math.max(cooldowns.getOrDefault(skill, 0L), active == null ? 0 : started + active.length);
+	}
+
+	List<Offer> offers() {
+		long now = queen.level().getGameTime();
+		var offers = new ArrayList<Offer>();
+		for (var skill : QueenSkill.ALL) {
+			if (skill.supports(queen.phase())) offers.add(new Offer(skill.id, skill.range > 0,
+					Math.clamp(readyAt(skill) - now, 0, Integer.MAX_VALUE)));
+		}
+		return offers;
+	}
+
+	boolean command(Identifier id, Mob target) {
+		for (var skill : QueenSkill.ALL) {
+			if (skill.id.equals(id)) return start(skill, target);
+		}
+		return false;
+	}
+
+	boolean start(QueenSkill skill, LivingEntity target) {
+		if (!(queen.level() instanceof ServerLevel level) || !queen.isAlive() || queen.isNoAi() || active != null
+				|| !skill.supports(queen.phase()) || queen.getPersistentData().contains("containment:core")) return false;
+		long now = level.getGameTime();
+		if (readyAt(skill) > now || skill.range > 0 && (!QueenEffects.valid(queen, target, level)
+				|| !skill.reaches(queen.distanceTo(target)) || !queen.hasLineOfSight(target))) return false;
+		active = skill;
+		victim = skill.range == 0 ? null : target.getUUID();
+		started = now;
+		cooldowns.put(skill, now + skill.cooldown);
+		queen.getNavigation().stop();
+		queen.triggerAnim("main", skill.animation);
+		if (skill == QueenSkill.MARK) lines.say(queen, "mark_villain", true);
+		else if (skill == QueenSkill.LASER) lines.say(queen, queen.phase() == 1 ? "phase_one_laser" : "phase_two_laser", true);
+		else if (queen.phase() == 3) lines.say(queen, "phase_three_whisper", false);
+		else if (queen.phase() == 2) lines.say(queen, skill == QueenSkill.SWEEP ? "phase_two_sweep_burst" : "phase_two_attack", false);
+		else lines.say(queen, "phase_one_spell", false);
+		return true;
+	}
+
+	void tick(ServerLevel level) {
+		if (!queen.isAlive() || queen.isNoAi() || queen.getPersistentData().contains("containment:core")) {
+			if (active != null || combatStart >= 0) interrupt();
+			return;
+		}
+		long now = level.getGameTime();
+		if (active != null) {
+			advance(level, now);
+			return;
+		}
+		var target = queen.getTarget();
+		if (target == null || !QueenEffects.valid(queen, target, level)) {
+			if (combatStart >= 0) interrupt();
+			return;
+		}
+		if (combatStart < 0) {
+			combatStart = now;
+			nextDecision = now + 6;
+			nextLine = now + 55;
+			if (queen.phase() == 1) lines.say(queen, "engage", true);
+		}
+		if (now >= nextLine) {
+			lines.say(queen, switch (queen.phase()) {
+				case 1 -> "phase_one_monologue";
+				case 2 -> "phase_two_monologue";
+				default -> "phase_three_whisper";
+			}, false);
+			nextLine = now + (queen.phase() == 1 ? 55 : queen.phase() == 2 ? 38 : 45);
+		}
+		if (now < nextDecision || !queen.hasLineOfSight(target)) return;
+		nextDecision = now + 6;
+		if (entryBurst && start(QueenSkill.HELIX_BEAM, target)) { entryBurst = false; return; }
+		choose(level, target, now);
+	}
+
+	private void advance(ServerLevel level, long now) {
+		var skill = active;
+		var target = victim == null ? queen : level.getEntity(victim) instanceof LivingEntity living ? living : null;
+		if (target == null || target != queen && !QueenEffects.valid(queen, target, level)) {
+			active = null;
+			return;
+		}
+		if (target != queen) queen.getLookControl().setLookAt(target, 45, 45);
+		long elapsed = now - started;
+		if (elapsed >= skill.length) {
+			active = null;
+			if (queen.phase() == 2 && ++burstCount == 3) {
+				burstCount = 0;
+				nextDecision = now + 30;
+				lines.say(queen, "phase_two_breather", false);
+			}
+			return;
+		}
+		int frame = (int) elapsed - Math.max(1, skill.windup);
+		if (frame < 0 || frame >= Math.max(1, skill.duration)) return;
+		if (target != queen && (!queen.hasLineOfSight(target) || queen.distanceTo(target) > skill.range + 1)) return;
+		if (skill == QueenSkill.MARK) {
+			marked = target.getUUID();
+			markUntil = now + 1200;
+		}
+		QueenEffects.apply(level, queen, target, skill, frame, now < markUntil ? marked : null);
+	}
+
+	private void choose(ServerLevel level, LivingEntity target, long now) {
+		int phase = queen.phase();
+		double distance = queen.distanceTo(target);
+		boolean markedTarget = now < markUntil && target.getUUID().equals(marked);
+		if (phase != 3) {
+			if (queen.getActiveEffects().stream().anyMatch(effect -> effect.getEffect().value().getCategory() == MobEffectCategory.HARMFUL)
+					&& start(QueenSkill.PURIFICATION, target)) return;
+			if ((phase == 1 || queen.getHealth() <= queen.getMaxHealth() * 0.6) && start(QueenSkill.DAMAGE_REDUCTION, target)) return;
+			if (!markedTarget && start(QueenSkill.MARK, target)) return;
+			if (distance >= 24 && start(QueenSkill.TELEPORT, target)) return;
+			if (now - combatStart >= (phase == 1 ? 200 : 100) && (phase == 2 || markedTarget || queen.getRandom().nextFloat() < 0.25F)
+					&& start(QueenSkill.LASER, target)) return;
+		}
+		int nearby = QueenEffects.near(level, queen, queen.position(), 10).size();
+		int total = 0;
+		for (var skill : QueenSkill.ALL) {
+			int weight = readyAt(skill) > now ? 0 : skill.weight(phase, distance, nearby, markedTarget);
+			weights[skill.ordinal()] = weight;
+			total += weight;
+		}
+		if (total == 0) return;
+		int ticket = queen.getRandom().nextInt(total);
+		for (var skill : QueenSkill.ALL) {
+			ticket -= weights[skill.ordinal()];
+			if (ticket < 0) { start(skill, target); return; }
+		}
+	}
+
+	void save(ValueOutput output) {
+		var ready = new HashMap<Identifier, Long>();
+		cooldowns.forEach((skill, tick) -> { if (tick > queen.level().getGameTime()) ready.put(skill.id, tick); });
+		output.store("QueenCooldowns", COOLDOWNS, ready);
+		output.putBoolean("QueenEntry", entryBurst);
+		output.storeNullable("QueenMarked", UUIDUtil.CODEC, marked);
+		output.putLong("QueenMarkUntil", markUntil);
+	}
+
+	void load(ValueInput input) {
+		interrupt();
+		cooldowns.clear();
+		var ready = input.read("QueenCooldowns", COOLDOWNS).orElse(Map.of());
+		for (var skill : QueenSkill.ALL) if (ready.containsKey(skill.id)) cooldowns.put(skill, ready.get(skill.id));
+		entryBurst = queen.phase() == 2 && input.getBooleanOr("QueenEntry", false);
+		marked = input.read("QueenMarked", UUIDUtil.CODEC).orElse(null);
+		markUntil = input.getLongOr("QueenMarkUntil", 0);
+	}
+}

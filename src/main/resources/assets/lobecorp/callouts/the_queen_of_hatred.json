@@ -1,0 +1,92 @@
+{
+  "engage": [
+    "callout.lobecorp.the_queen_of_hatred.engage.1",
+    "callout.lobecorp.the_queen_of_hatred.engage.2",
+    "callout.lobecorp.the_queen_of_hatred.engage.3",
+    "callout.lobecorp.the_queen_of_hatred.engage.4",
+    "callout.lobecorp.the_queen_of_hatred.engage.5"
+  ],
+  "mark_villain": [
+    "callout.lobecorp.the_queen_of_hatred.mark_villain.1",
+    "callout.lobecorp.the_queen_of_hatred.mark_villain.2",
+    "callout.lobecorp.the_queen_of_hatred.mark_villain.3",
+    "callout.lobecorp.the_queen_of_hatred.mark_villain.4"
+  ],
+  "phase_one_laser": [
+    "callout.lobecorp.the_queen_of_hatred.phase_one_laser.1",
+    "callout.lobecorp.the_queen_of_hatred.phase_one_laser.2",
+    "callout.lobecorp.the_queen_of_hatred.phase_one_laser.3"
+  ],
+  "phase_one_monologue": [
+    "callout.lobecorp.the_queen_of_hatred.phase_one_monologue.1",
+    "callout.lobecorp.the_queen_of_hatred.phase_one_monologue.2",
+    "callout.lobecorp.the_queen_of_hatred.phase_one_monologue.3",
+    "callout.lobecorp.the_queen_of_hatred.phase_one_monologue.4",
+    "callout.lobecorp.the_queen_of_hatred.phase_one_monologue.5",
+    "callout.lobecorp.the_queen_of_hatred.phase_one_monologue.6"
+  ],
+  "phase_one_spell": [
+    "callout.lobecorp.the_queen_of_hatred.phase_one_spell.1",
+    "callout.lobecorp.the_queen_of_hatred.phase_one_spell.2",
+    "callout.lobecorp.the_queen_of_hatred.phase_one_spell.3",
+    "callout.lobecorp.the_queen_of_hatred.phase_one_spell.4",
+    "callout.lobecorp.the_queen_of_hatred.phase_one_spell.5",
+    "callout.lobecorp.the_queen_of_hatred.phase_one_spell.6"
+  ],
+  "phase_three_transition": [
+    "callout.lobecorp.the_queen_of_hatred.phase_three_transition.1",
+    "callout.lobecorp.the_queen_of_hatred.phase_three_transition.2",
+    "callout.lobecorp.the_queen_of_hatred.phase_three_transition.3",
+    "callout.lobecorp.the_queen_of_hatred.phase_three_transition.4",
+    "callout.lobecorp.the_queen_of_hatred.phase_three_transition.5"
+  ],
+  "phase_three_whisper": [
+    "callout.lobecorp.the_queen_of_hatred.phase_three_whisper.1",
+    "callout.lobecorp.the_queen_of_hatred.phase_three_whisper.2",
+    "callout.lobecorp.the_queen_of_hatred.phase_three_whisper.3",
+    "callout.lobecorp.the_queen_of_hatred.phase_three_whisper.4",
+    "callout.lobecorp.the_queen_of_hatred.phase_three_whisper.5",
+    "callout.lobecorp.the_queen_of_hatred.phase_three_whisper.6",
+    "callout.lobecorp.the_queen_of_hatred.phase_three_whisper.7"
+  ],
+  "phase_two_attack": [
+    "callout.lobecorp.the_queen_of_hatred.phase_two_attack.1",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_attack.2",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_attack.3",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_attack.4",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_attack.5",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_attack.6"
+  ],
+  "phase_two_breather": [
+    "callout.lobecorp.the_queen_of_hatred.phase_two_breather.1",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_breather.2",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_breather.3",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_breather.4"
+  ],
+  "phase_two_laser": [
+    "callout.lobecorp.the_queen_of_hatred.phase_two_laser.1",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_laser.2",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_laser.3"
+  ],
+  "phase_two_monologue": [
+    "callout.lobecorp.the_queen_of_hatred.phase_two_monologue.1",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_monologue.2",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_monologue.3",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_monologue.4",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_monologue.5",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_monologue.6"
+  ],
+  "phase_two_sweep_burst": [
+    "callout.lobecorp.the_queen_of_hatred.phase_two_sweep_burst.1",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_sweep_burst.2",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_sweep_burst.3",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_sweep_burst.4"
+  ],
+  "phase_two_transition": [
+    "callout.lobecorp.the_queen_of_hatred.phase_two_transition.1",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_transition.2",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_transition.3",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_transition.4",
+    "callout.lobecorp.the_queen_of_hatred.phase_two_transition.5"
+  ]
+}

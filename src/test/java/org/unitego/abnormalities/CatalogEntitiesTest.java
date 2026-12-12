@@ -100,6 +100,28 @@ class CatalogEntitiesTest {
 	}
 
 	@Test
+	void queenPhasesUseOnlyTheirOwnSkillsAndCompleteLanguagePools() throws IOException {
+		assertEquals(22, QueenSkill.ALL.size());
+		assertEquals(22, QueenSkill.ALL.stream().map(skill -> skill.id).distinct().count());
+		assertEquals(4, QueenSkill.ALL.stream().filter(skill -> skill.supports(3)).count());
+		assertEquals(13, QueenLines.POOLS.size());
+		assertEquals(64, QueenLines.POOLS.values().stream().mapToInt(List::size).sum());
+		for (var language : List.of("en_us", "zh_cn")) {
+			try (var stream = getClass().getResourceAsStream("/assets/ego_abnormalities/lang/" + language + ".json")) {
+				assertNotNull(stream);
+				var entries = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+				for (var pool : QueenLines.POOLS.values()) for (var key : pool) assertTrue(entries.has(key), key);
+				for (var skill : QueenSkill.ALL) assertTrue(entries.has(skill.id.toLanguageKey("entity_skill")), skill.name());
+			}
+		}
+		assertEquals(0, QueenSkill.HATRED_CHARGE.weight(3, 2, 1, false));
+		assertEquals(44, QueenSkill.HATRED_CHARGE.weight(3, 12, 1, false));
+		assertEquals(0, QueenSkill.CONVERGENT.weight(1, 6, 2, false));
+		assertEquals(34, QueenSkill.CONVERGENT.weight(2, 6, 2, false));
+		assertEquals(0, QueenSkill.SPIN.weight(3, 2, 4, false));
+	}
+
+	@Test
 	void modelsTexturesAndAnimationClipsShipWithTheStandaloneProvider() throws IOException {
 		var root = "/assets/lobecorp/geckolib/";
 		var clips = Map.of("training_rabbits", List.of("animation.training_rabbits.new"),
@@ -113,6 +135,11 @@ class CatalogEntitiesTest {
 				var animations = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
 						.getAsJsonObject().getAsJsonObject("animations");
 				for (var clip : entry.getValue()) assertTrue(animations.has(clip), clip);
+				if (name.startsWith("the_queen")) {
+					for (var skill : QueenSkill.ALL) {
+						if (skill.supports(3) == name.endsWith("snake")) assertTrue(animations.has(skill.animation), skill.name());
+					}
+				}
 			}
 		}
 		assertNotNull(getClass().getResource(root + "textures/entity/the_queen_of_hatred_hysterical.png"));

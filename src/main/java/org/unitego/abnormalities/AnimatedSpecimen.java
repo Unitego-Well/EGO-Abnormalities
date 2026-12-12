@@ -16,6 +16,8 @@ import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -26,8 +28,11 @@ import org.unitego.abnormalities.CatalogEntities.Signature;
 import org.unitego.abnormalities.CatalogEntities.StandIn;
 import org.unitego.abnormalities.CatalogEntities.Visual;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.combat.CommandSkills;
 
-final class AnimatedSpecimen extends StandIn implements GeoEntity {
+import java.util.List;
+
+final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills {
 	private static final EntityDataAccessor<Integer> PHASE = SynchedEntityData.defineId(AnimatedSpecimen.class, EntityDataSerializers.INT);
 	private static final Identifier POWER = Identifier.parse("lobecorp:queen_phase_two_attack_damage");
 	private static final Identifier HEALTH = Identifier.parse("lobecorp:queen_phase_three_max_health");
@@ -37,11 +42,13 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity {
 	private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 	private final Signature signature;
 	private final DamageScope damage = new DamageScope();
+	private final QueenCombat combat;
 	private int protectedTicks;
 
 	AnimatedSpecimen(EntityType<AnimatedSpecimen> type, Level level, Visual visual, Signature signature) {
 		super(type, level, visual);
 		this.signature = signature;
+		combat = signature == Signature.QUEEN ? new QueenCombat(this) : null;
 	}
 
 	static AttributeSupplier attributes(Signature signature) {
@@ -104,6 +111,7 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity {
 				setPhase(phase() + 1);
 				super.setHealth(getMaxHealth());
 				protectedTicks = 40;
+				combat.transition();
 			}
 		}
 	}
@@ -124,20 +132,42 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity {
 	@Override public void tick() {
 		super.tick();
 		if (protectedTicks > 0) protectedTicks--;
+		if (combat != null && level() instanceof ServerLevel level) combat.tick(level);
+	}
+
+	@Override void escaped(boolean active) {
+		super.escaped(active);
+		if (!active && combat != null) combat.interrupt();
+	}
+
+	@Override public List<Offer> commandSkills() {
+		return combat == null || getPersistentData().contains("containment:core") ? List.of() : combat.offers();
+	}
+
+	@Override public boolean commandSkill(Identifier id, Mob target) {
+		return combat != null && combat.command(id, target);
 	}
 
 	@Override public boolean doHurtTarget(ServerLevel level, Entity victim) {
-		if (signature == Signature.QUEEN) triggerAnim("main", phase() == 3 ? "charge" : "attack");
+		if (combat != null) return victim instanceof LivingEntity living && combat.start(phase() == 3 ? QueenSkill.MONSTER_BITE : QueenSkill.ATTACK, living);
 		return super.doHurtTarget(level, victim);
 	}
 
 	@Override protected void addAdditionalSaveData(ValueOutput output) {
 		super.addAdditionalSaveData(output);
-		if (signature == Signature.QUEEN) output.putInt("Phase", phase());
+		if (combat != null) {
+			output.putInt("Phase", phase());
+			output.putInt("QueenProtection", protectedTicks);
+			combat.save(output);
+		}
 	}
 	@Override protected void readAdditionalSaveData(ValueInput input) {
 		super.readAdditionalSaveData(input);
-		if (signature == Signature.QUEEN) setPhase(Math.clamp(input.getIntOr("Phase", 1), 1, 3));
+		if (combat != null) {
+			setPhase(Math.clamp(input.getIntOr("Phase", 1), 1, 3));
+			protectedTicks = Math.clamp(input.getIntOr("QueenProtection", 0), 0, 40);
+			combat.load(input);
+		}
 	}
 
 	@Override public AnimatableInstanceCache getAnimatableInstanceCache() { return cache; }
@@ -146,10 +176,11 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity {
 			controllers.add(new AnimationController<AnimatedSpecimen>("main", 0, state -> PlayState.STOP)
 					.triggerableAnim("hit", RawAnimation.begin().thenPlay("animation.training_rabbits.new")));
 		} else {
-			controllers.add(new AnimationController<AnimatedSpecimen>("main", 3, state ->
-					state.setAndContinue(!state.isMoving() ? IDLE : phase() == 3 ? MOVE : WALK))
-					.triggerableAnim("attack", RawAnimation.begin().thenPlay("attack"))
-					.triggerableAnim("charge", RawAnimation.begin().thenPlay("charge")));
+			var controller = new AnimationController<AnimatedSpecimen>("main", 3, state ->
+					state.setAndContinue(!state.isMoving() ? IDLE : phase() == 3 ? MOVE : WALK));
+			QueenSkill.ALL.stream().map(skill -> skill.animation).distinct().forEach(name ->
+					controller.triggerableAnim(name, RawAnimation.begin().thenPlay(name)));
+			controllers.add(controller);
 		}
 	}
 }

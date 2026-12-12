@@ -88,6 +88,8 @@ final class CatalogEntities {
 			setPersistenceRequired();
 		}
 
+		boolean hostile() { return pursuit != null; }
+
 		void escaped(boolean active) {
 			if (active == (pursuit != null)) return;
 			if (active) {
