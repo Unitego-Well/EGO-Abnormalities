@@ -4,11 +4,13 @@ import com.mojang.serialization.Codec;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffectCategory;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.Vec3;
 import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
 
 import java.util.ArrayList;
@@ -21,6 +23,7 @@ import java.util.UUID;
 final class QueenCombat {
 	private static final Codec<Map<Identifier, Long>> COOLDOWNS = Codec.unboundedMap(Identifier.CODEC, Codec.LONG);
 	private final AnimatedSpecimen queen;
+	private final QueenFlight flight;
 	private final QueenLines lines = new QueenLines();
 	private final EnumMap<QueenSkill, Long> cooldowns = new EnumMap<>(QueenSkill.class);
 	private final int[] weights = new int[QueenSkill.ALL.size()];
@@ -29,18 +32,24 @@ final class QueenCombat {
 	private long started;
 	private long combatStart = -1;
 	private long nextDecision;
+	private long restUntil;
 	private long nextLine;
 	private boolean entryBurst;
 	private int burstCount;
 	private UUID marked;
 	private long markUntil;
 
-	QueenCombat(AnimatedSpecimen queen) { this.queen = queen; }
+	QueenCombat(AnimatedSpecimen queen) {
+		this.queen = queen;
+		flight = new QueenFlight(queen);
+	}
 
 	void interrupt() {
+		flight.stop();
 		active = null;
 		victim = null;
 		combatStart = -1;
+		restUntil = 0;
 		burstCount = 0;
 	}
 
@@ -75,13 +84,15 @@ final class QueenCombat {
 		if (!(queen.level() instanceof ServerLevel level) || !queen.isAlive() || queen.isNoAi() || active != null
 				|| !skill.supports(queen.phase()) || queen.getPersistentData().contains("containment:core")) return false;
 		long now = level.getGameTime();
-		if (readyAt(skill) > now || skill.range > 0 && (!QueenEffects.valid(queen, target, level)
+		if (readyAt(skill) > now || skill.range > 0 && (target == null || !QueenEffects.valid(queen, target, level)
 				|| !skill.reaches(queen.distanceTo(target)) || !queen.hasLineOfSight(target))) return false;
 		active = skill;
 		victim = skill.range == 0 ? null : target.getUUID();
 		started = now;
 		cooldowns.put(skill, now + skill.cooldown);
 		queen.getNavigation().stop();
+		if (skill == QueenSkill.DASH || skill == QueenSkill.HATRED_CHARGE) flight.stop();
+		else if (queen.hovering()) queen.hover(Vec3.ZERO);
 		queen.triggerAnim("main", skill.animation);
 		if (skill == QueenSkill.MARK) lines.say(queen, "mark_villain", true);
 		else if (skill == QueenSkill.LASER) lines.say(queen, queen.phase() == 1 ? "phase_one_laser" : "phase_two_laser", true);
@@ -120,10 +131,21 @@ final class QueenCombat {
 			}, false);
 			nextLine = now + (queen.phase() == 1 ? 55 : queen.phase() == 2 ? 38 : 45);
 		}
+		if (now < restUntil) {
+			queen.getNavigation().stop();
+			if (queen.hovering()) queen.hover(Vec3.ZERO);
+			return;
+		}
+		flight.update(target, now);
 		if (now < nextDecision || !queen.hasLineOfSight(target)) return;
 		nextDecision = now + 6;
 		if (entryBurst && start(QueenSkill.HELIX_BEAM, target)) { entryBurst = false; return; }
 		choose(level, target, now);
+		if (active != null) nextDecision = now + switch (queen.phase()) {
+			case 1 -> Mth.nextInt(queen.getRandom(), 15, 25);
+			case 2 -> Mth.nextInt(queen.getRandom(), 4, 10);
+			default -> Mth.nextInt(queen.getRandom(), 2, 6);
+		};
 	}
 
 	private void advance(ServerLevel level, long now) {
@@ -139,7 +161,7 @@ final class QueenCombat {
 			active = null;
 			if (queen.phase() == 2 && ++burstCount == 3) {
 				burstCount = 0;
-				nextDecision = now + 30;
+				restUntil = now + 18;
 				lines.say(queen, "phase_two_breather", false);
 			}
 			return;
@@ -164,7 +186,7 @@ final class QueenCombat {
 			if ((phase == 1 || queen.getHealth() <= queen.getMaxHealth() * 0.6) && start(QueenSkill.DAMAGE_REDUCTION, target)) return;
 			if (!markedTarget && start(QueenSkill.MARK, target)) return;
 			if (distance >= 24 && start(QueenSkill.TELEPORT, target)) return;
-			if (now - combatStart >= (phase == 1 ? 200 : 100) && (phase == 2 || markedTarget || queen.getRandom().nextFloat() < 0.25F)
+			if (now - combatStart >= (phase == 1 ? 240 : 80) && (phase == 2 || markedTarget || queen.getRandom().nextFloat() < 0.25F)
 					&& start(QueenSkill.LASER, target)) return;
 		}
 		int nearby = QueenEffects.near(level, queen, queen.position(), 10).size();

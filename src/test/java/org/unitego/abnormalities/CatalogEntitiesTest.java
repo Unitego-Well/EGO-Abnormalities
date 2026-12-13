@@ -3,6 +3,7 @@ package org.unitego.abnormalities;
 import com.google.gson.JsonParser;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,19 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CatalogEntitiesTest {
+	@Test void flightKeepsRangeAndBoundsVerticalSpeed() {
+		var near = QueenFlight.velocity(1, new Vec3(0, 20, 4), -2, 0, 1);
+		assertTrue(near.z < 0);
+		assertEquals(0.28, near.y);
+		var far = QueenFlight.velocity(2, new Vec3(0, -20, 12), -10, 0, 1);
+		assertEquals(0.42, far.z, 1e-6);
+		assertEquals(-0.25, far.y);
+		var side = QueenFlight.velocity(1, new Vec3(0, 0, 12), -2, 0, -1);
+		assertEquals(0, side.z, 1e-6);
+		assertTrue(side.x > 0);
+		assertTrue(Double.isFinite(QueenFlight.velocity(1, Vec3.ZERO, 0, 0, 1).lengthSqr()));
+	}
+
 	@Test
 	void regularWorkExcludesToolsAndUnlocksAllCatalogBlueprints() {
 		var programs = NeoForge.EVENT_BUS.post(new GatherWorkProgramsEvent()).defaults();

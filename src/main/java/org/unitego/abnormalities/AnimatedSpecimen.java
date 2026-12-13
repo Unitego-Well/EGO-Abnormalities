@@ -18,12 +18,14 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.Vec3;
 import org.unitego.abnormalities.CatalogEntities.Signature;
 import org.unitego.abnormalities.CatalogEntities.StandIn;
 import org.unitego.abnormalities.CatalogEntities.Visual;
@@ -34,11 +36,15 @@ import java.util.List;
 
 final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills {
 	private static final EntityDataAccessor<Integer> PHASE = SynchedEntityData.defineId(AnimatedSpecimen.class, EntityDataSerializers.INT);
+	private static final EntityDataAccessor<Boolean> HOVERING = SynchedEntityData.defineId(AnimatedSpecimen.class, EntityDataSerializers.BOOLEAN);
 	private static final Identifier POWER = Identifier.parse("lobecorp:queen_phase_two_attack_damage");
 	private static final Identifier HEALTH = Identifier.parse("lobecorp:queen_phase_three_max_health");
 	private static final RawAnimation IDLE = RawAnimation.begin().thenLoop("idle");
 	private static final RawAnimation WALK = RawAnimation.begin().thenLoop("walk");
 	private static final RawAnimation MOVE = RawAnimation.begin().thenLoop("move");
+	private static final RawAnimation HOVER = RawAnimation.begin().thenLoop("hover");
+	private static final RawAnimation FLY = RawAnimation.begin().thenLoop("fly");
+	private Vec3 hoverVelocity = Vec3.ZERO;
 	private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 	private final Signature signature;
 	private final DamageScope damage = new DamageScope();
@@ -65,8 +71,32 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills
 	@Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
 		super.defineSynchedData(builder);
 		builder.define(PHASE, 1);
+		builder.define(HOVERING, false);
 	}
 	int phase() { return getEntityData().get(PHASE); }
+	boolean hovering() { return getEntityData().get(HOVERING); }
+
+	void hover(Vec3 velocity) {
+		boolean active = velocity != null;
+		if (active != hovering()) {
+			getEntityData().set(HOVERING, active);
+			resetFallDistance();
+		}
+		hoverVelocity = active ? velocity : Vec3.ZERO;
+	}
+
+	@Override public void travel(Vec3 movement) {
+		if (!hovering() || level().isClientSide() || isNoAi()) {
+			super.travel(movement);
+			return;
+		}
+		var velocity = getDeltaMovement().lerp(hoverVelocity, 0.25);
+		setDeltaMovement(velocity);
+		move(MoverType.SELF, velocity);
+		setDeltaMovement(getDeltaMovement().scale(0.88));
+		resetFallDistance();
+		calculateEntityAnimation(false);
+	}
 
 	static final class DamageScope {
 		private int depth;
@@ -176,8 +206,10 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills
 			controllers.add(new AnimationController<AnimatedSpecimen>("main", 0, state -> PlayState.STOP)
 					.triggerableAnim("hit", RawAnimation.begin().thenPlay("animation.training_rabbits.new")));
 		} else {
-			var controller = new AnimationController<AnimatedSpecimen>("main", 3, state ->
-					state.setAndContinue(!state.isMoving() ? IDLE : phase() == 3 ? MOVE : WALK));
+			var controller = new AnimationController<AnimatedSpecimen>("main", 3, state -> {
+				if (hovering()) return state.setAndContinue(state.isMoving() ? FLY : HOVER);
+				return state.setAndContinue(!state.isMoving() ? IDLE : phase() == 3 ? MOVE : WALK);
+			});
 			QueenSkill.ALL.stream().map(skill -> skill.animation).distinct().forEach(name ->
 					controller.triggerableAnim(name, RawAnimation.begin().thenPlay(name)));
 			controllers.add(controller);
