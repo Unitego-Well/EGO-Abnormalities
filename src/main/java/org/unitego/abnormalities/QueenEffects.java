@@ -13,7 +13,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 
-import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -54,6 +53,7 @@ final class QueenEffects {
 				if (frame == 0) hit(level, queen, target, skill == QueenSkill.ATTACK ? 1 : 1.8, marked);
 			}
 			case REPEL, TAIL_WHIP, SPIN, SWEEP -> {
+				if (skill == QueenSkill.SPIN || skill == QueenSkill.SWEEP) QueenStars.scatter(level, queen, direction, skill == QueenSkill.SPIN);
 				double radius = switch (skill) { case REPEL -> 10; case TAIL_WHIP -> 6.5; case SWEEP -> 12; default -> 5; };
 				for (var victim : near(level, queen, origin, radius)) {
 					if (skill == QueenSkill.SWEEP && victim.position().subtract(origin).normalize().dot(direction) < 0.5) continue;
@@ -65,20 +65,17 @@ final class QueenEffects {
 				if (queen.distanceToSqr(target) > 4) queen.setDeltaMovement(direction.scale(skill == QueenSkill.DASH ? 1.4 : 0.85));
 				else hit(level, queen, target, 1.5, marked);
 			}
-			case PILLAR_OF_LIGHT, STARFALL -> {
+			case STARFALL -> QueenStars.starfall(level, queen, target.position());
+			case PILLAR_OF_LIGHT -> {
 				var center = target.position();
 				level.sendParticles(ParticleTypes.END_ROD, center.x, center.y + 2, center.z, 24, 0.6, 2, 0.6, 0.02);
-				for (var victim : near(level, queen, center, skill == QueenSkill.STARFALL ? 2.5 : 1.5)) hit(level, queen, victim, 1.5, marked);
+				for (var victim : near(level, queen, center, 1.5)) hit(level, queen, victim, 1.5, marked);
 			}
 			case CONVERGENT -> {
 				if (frame == skill.duration - 1) near(level, queen, origin, 4).forEach(entity -> hit(level, queen, entity, 2, marked));
 				else if (frame % 4 == 0) near(level, queen, origin, 10).forEach(entity -> entity.setDeltaMovement(origin.subtract(entity.position()).normalize().scale(0.55)));
 			}
-			case EFRACTION -> {
-				hit(level, queen, target, 1, marked);
-				near(level, queen, target.position(), 6).stream().filter(entity -> entity != target && target.hasLineOfSight(entity))
-						.sorted(Comparator.comparingDouble(target::distanceToSqr)).limit(3).forEach(entity -> hit(level, queen, entity, 0.7, marked));
-			}
+			case EFRACTION -> QueenStars.refract(level, queen, target.getBoundingBox().getCenter());
 			case STAR_BEAM, LASER, CATACLYSM_BEAM -> {
 				if (frame % 5 == 0) beam(level, queen, target.getEyePosition(), marked);
 			}

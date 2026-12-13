@@ -22,6 +22,18 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CatalogEntitiesTest {
+	@Test void magicStarRegistrationsAndTurnLimitAreIndependentOfContainment() {
+		assertEquals(3, QueenStars.ALL.size());
+		for (var type : QueenStars.ALL) assertSame(type.get(), BuiltInRegistries.ENTITY_TYPE.getValue(type.getId()));
+		assertSame(CatalogEntities.LEGACY.get(), BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse("lobecorp:stand_in_abnormality")));
+		var forward = new Vec3(0, 0, 1);
+		var turn = MagicStarProjectile.turnTowards(forward, new Vec3(1, 0, 0));
+		assertEquals(1, turn.length(), 1e-6);
+		assertEquals(12, Math.toDegrees(Math.acos(forward.dot(turn))), 1e-5);
+		assertEquals(forward, MagicStarProjectile.turnTowards(forward, Vec3.ZERO));
+		assertEquals(1, MagicStarProjectile.turnTowards(forward, forward.reverse()).length(), 1e-6);
+	}
+
 	@Test void flightKeepsRangeAndBoundsVerticalSpeed() {
 		var near = QueenFlight.velocity(1, new Vec3(0, 20, 4), -2, 0, 1);
 		assertTrue(near.z < 0);

@@ -19,6 +19,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -75,6 +76,11 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills
 	}
 	int phase() { return getEntityData().get(PHASE); }
 	boolean hovering() { return getEntityData().get(HOVERING); }
+	boolean starsActive() { return combat != null && isAlive() && !isNoAi() && !getPersistentData().contains("containment:core"); }
+	boolean starTarget(LivingEntity target) {
+		return starsActive() && level() instanceof ServerLevel level && (!(target instanceof Player) || hostile())
+				&& QueenEffects.valid(this, target, level);
+	}
 
 	void hover(Vec3 velocity) {
 		boolean active = velocity != null;

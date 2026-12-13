@@ -2,6 +2,9 @@ package org.unitego.abnormalities;
 
 import com.google.gson.JsonObject;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
@@ -22,11 +25,17 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.Map;
 
 final class CatalogEntities {
 	static final DeferredRegister.Entities REGISTER = DeferredRegister.createEntities("lobecorp");
 	private static final List<DeferredHolder<EntityType<?>, EntityType<StandIn>>> TYPES = new ArrayList<>();
 	static final EnumMap<Signature, DeferredHolder<EntityType<?>, EntityType<AnimatedSpecimen>>> ANIMATED = new EnumMap<>(Signature.class);
+	private static final Map<String, Visual> APPEARANCES = new HashMap<>();
+	private static final Visual FALLBACK = new Visual("stand_in_abnormality", Identifier.withDefaultNamespace("pig"), 1, "Abnormality", false);
+	static final DeferredHolder<EntityType<?>, EntityType<StandIn>> LEGACY = REGISTER.registerEntityType("stand_in_abnormality",
+			(type, level) -> new StandIn(type, level, FALLBACK), MobCategory.MISC, builder -> builder.sized(0.6F, 1.4F));
 
 	enum Signature {
 		RABBITS("training_rabbits"), QUEEN("the_queen_of_hatred");
@@ -39,6 +48,7 @@ final class CatalogEntities {
 	}
 
 	static void init(IEventBus bus, List<Visual> visuals) {
+		QueenStars.init(bus);
 		for (var visual : visuals) {
 			if (visual.proxy == null) {
 				var signature = Signature.from(visual.id);
@@ -47,11 +57,13 @@ final class CatalogEntities {
 								? builder.sized(0.6F, 1.8F).eyeHeight(1.62F) : builder.sized(0.625F, 1.375F).eyeHeight(1F)));
 				continue;
 			}
+			APPEARANCES.put("lobecorp:" + visual.id(), visual);
 			TYPES.add(REGISTER.registerEntityType(visual.id(), (type, level) -> new StandIn(type, level, visual),
 					MobCategory.CREATURE, builder -> builder.sized(0.6F, 1.4F)));
 		}
 		REGISTER.register(bus);
 		bus.addListener((EntityAttributeCreationEvent event) -> {
+			event.put(LEGACY.get(), Mob.createMobAttributes().add(Attributes.ATTACK_DAMAGE, 3).add(Attributes.MOVEMENT_SPEED, 0.25).build());
 			ANIMATED.forEach((signature, type) -> event.put(type.get(), AnimatedSpecimen.attributes(signature)));
 			for (var type : TYPES) event.put(type.get(), Mob.createMobAttributes().add(Attributes.ATTACK_DAMAGE, 3)
 					.add(Attributes.MOVEMENT_SPEED, 0.25).build());
@@ -77,6 +89,7 @@ final class CatalogEntities {
 	}
 
 	static class StandIn extends PathfinderMob {
+		private static final EntityDataAccessor<String> DEFINITION = SynchedEntityData.defineId(StandIn.class, EntityDataSerializers.STRING);
 		final Visual visual;
 		private MeleeAttackGoal pursuit;
 		private NearestAttackableTargetGoal<Player> targeting;
@@ -89,6 +102,15 @@ final class CatalogEntities {
 		}
 
 		boolean hostile() { return pursuit != null; }
+
+		@Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+			super.defineSynchedData(builder);
+			builder.define(DEFINITION, "");
+		}
+
+		Visual appearance() {
+			return visual == FALLBACK ? APPEARANCES.getOrDefault(getEntityData().get(DEFINITION), FALLBACK) : visual;
+		}
 
 		void escaped(boolean active) {
 			if (active == (pursuit != null)) return;
@@ -111,18 +133,25 @@ final class CatalogEntities {
 		protected void addAdditionalSaveData(ValueOutput output) {
 			super.addAdditionalSaveData(output);
 			output.putBoolean("escaped", pursuit != null);
+			var definition = getEntityData().get(DEFINITION);
+			if (visual == FALLBACK && !definition.isEmpty()) output.store("definition", Identifier.CODEC, Identifier.parse(definition));
 		}
 
 		@Override
 		protected void readAdditionalSaveData(ValueInput input) {
 			super.readAdditionalSaveData(input);
+			if (visual == FALLBACK) {
+				getEntityData().set(DEFINITION, input.read("definition", Identifier.CODEC).map(Identifier::toString).orElse(""));
+				setInvulnerable(!appearance().escapable());
+			}
 			escaped(input.getBooleanOr("escaped", false));
 		}
 
 		@Override
 		public Component getDisplayName() {
 			if (hasCustomName()) return super.getDisplayName();
-			return Component.translatableWithFallback("entity.lobecorp." + visual.id(), visual.name());
+			var display = appearance();
+			return Component.translatableWithFallback("entity.lobecorp." + display.id(), display.name());
 		}
 	}
 }

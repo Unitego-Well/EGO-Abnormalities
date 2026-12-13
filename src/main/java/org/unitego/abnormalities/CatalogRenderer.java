@@ -11,6 +11,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import org.unitego.abnormalities.CatalogEntities.StandIn;
@@ -24,6 +25,9 @@ public final class CatalogRenderer extends EntityRenderer<StandIn, CatalogRender
 
 	@SubscribeEvent
 	public static void register(EntityRenderersEvent.RegisterRenderers event) {
+		if (ModList.get().isLoaded("lobecorp")) return;
+		event.registerEntityRenderer(CatalogEntities.LEGACY.get(), CatalogRenderer::new);
+		for (var type : QueenStars.ALL) event.registerEntityRenderer(type.get(), MagicStarRenderer::new);
 		for (var type : CatalogEntities.types()) event.registerEntityRenderer(type.get(), CatalogRenderer::new);
 		CatalogEntities.ANIMATED.forEach((signature, type) -> event.registerEntityRenderer(type.get(), context -> new SpecimenRenderer(context, signature)));
 	}
@@ -41,8 +45,12 @@ public final class CatalogRenderer extends EntityRenderer<StandIn, CatalogRender
 	@SuppressWarnings("unchecked")
 	public void extractRenderState(StandIn entity, State state, float partialTick) {
 		super.extractRenderState(entity, state, partialTick);
-		var proxy = proxies.computeIfAbsent(entity, target -> BuiltInRegistries.ENTITY_TYPE.getOptional(target.visual.proxy())
-				.orElseThrow().create(target.level(), EntitySpawnReason.LOAD));
+		var visual = entity.appearance();
+		var proxy = proxies.get(entity);
+		if (proxy == null || !visual.proxy().equals(BuiltInRegistries.ENTITY_TYPE.getKey(proxy.getType()))) {
+			proxy = BuiltInRegistries.ENTITY_TYPE.getOptional(visual.proxy()).orElseThrow().create(entity.level(), EntitySpawnReason.LOAD);
+			if (proxy != null) proxies.put(entity, proxy);
+		}
 		state.delegate = null;
 		state.visual = null;
 		if (proxy == null) return;
@@ -50,7 +58,7 @@ public final class CatalogRenderer extends EntityRenderer<StandIn, CatalogRender
 		state.delegate = (EntityRenderer<Entity, EntityRenderState>) entityRenderDispatcher.getRenderer(proxy);
 		state.visual = state.delegate.createRenderState(proxy, partialTick);
 		state.visual.nameTag = null;
-		state.scale = entity.visual.scale();
+		state.scale = visual.scale();
 	}
 
 	@Override
