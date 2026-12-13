@@ -2,7 +2,7 @@
 
 [返回模组首页](../README.md)
 
-Mod ID `ego_abnormalities`。Minecraft 26.1.2、NeoForge 26.1.2.130、JDK 25，唯一项目内前置为 SeedOfLight 0.1.8。同级源码或 Maven Local 二选一。`./gradlew classes test` 校验独立注册，开发入口为 `runClient` 和 `runServer`。
+Mod ID `ego_abnormalities`。Minecraft 26.1.2、NeoForge 26.1.2.130、JDK 25。依赖 SeedOfLight 和 GeckoLib，版本见 [gradle.properties](../gradle.properties)。光之种可通过同级源码或 Maven Local 接入。`./gradlew classes test` 校验独立注册，开发入口为 `runClient` 和 `runServer`。
 
 ## 档案提供者
 
