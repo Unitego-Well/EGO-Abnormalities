@@ -105,6 +105,7 @@ class CatalogEntitiesTest {
 		for (var profile : GatherAbnormalitiesEvent.collect()) assertTrue(BuiltInRegistries.ENTITY_TYPE.containsKey(profile.id()));
 		for (var type : CatalogEntities.types()) assertSame(type.get(), BuiltInRegistries.ENTITY_TYPE.getValue(type.getId()));
 		for (var model : Abnormalities.load().visuals()) {
+			assertTrue(model.rating() >= 1 && model.rating() <= 5, model.id());
 			if (model.proxy() == null) assertTrue(CatalogEntities.ANIMATED.containsKey(CatalogEntities.Signature.from(model.id())));
 			else assertTrue(BuiltInRegistries.ENTITY_TYPE.containsKey(model.proxy()));
 		}

@@ -32,6 +32,10 @@ import java.util.Objects;
 @Mod("ego_abnormalities")
 public final class Abnormalities {
 	private static final List<String> RATINGS = List.of("ZAYIN", "TETH", "HE", "WAW", "ALEPH");
+
+	static int rating(JsonObject entry) {
+		return RATINGS.indexOf(entry.get("danger_level").getAsString()) + 1;
+	}
 	public Abnormalities(IEventBus bus) {
 		var catalog = load();
 		if (!ModList.get().isLoaded("lobecorp")) {
@@ -85,7 +89,7 @@ public final class Abnormalities {
 		var stages = WorkProgram.Stage.CODEC.listOf().parse(JsonOps.INSTANCE, entry.get("research_stages")).getOrThrow();
 		var work = entry.getAsJsonObject("work");
 		work.add("escapable", entry.get("escapable"));
-		work.addProperty("rating", RATINGS.indexOf(entry.get("danger_level").getAsString()) + 1);
+		work.addProperty("rating", rating(entry));
 		var risk = WorkRisk.CODEC.parse(JsonOps.INSTANCE, work).getOrThrow();
 		return new WorkProgram(profile.boxes(), preferences, stages, 1, 1, true, risk);
 	}

@@ -21,6 +21,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import org.unitego.seedoflight.api.combat.DangerRating;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,7 +34,7 @@ final class CatalogEntities {
 	private static final List<DeferredHolder<EntityType<?>, EntityType<StandIn>>> TYPES = new ArrayList<>();
 	static final EnumMap<Signature, DeferredHolder<EntityType<?>, EntityType<AnimatedSpecimen>>> ANIMATED = new EnumMap<>(Signature.class);
 	private static final Map<String, Visual> APPEARANCES = new HashMap<>();
-	private static final Visual FALLBACK = new Visual("stand_in_abnormality", Identifier.withDefaultNamespace("pig"), 1, "Abnormality", false);
+	private static final Visual FALLBACK = new Visual("stand_in_abnormality", Identifier.withDefaultNamespace("pig"), 1, "Abnormality", false, 0);
 	static final DeferredHolder<EntityType<?>, EntityType<StandIn>> LEGACY = REGISTER.registerEntityType("stand_in_abnormality",
 			(type, level) -> new StandIn(type, level, FALLBACK), MobCategory.MISC, builder -> builder.sized(0.6F, 1.4F));
 
@@ -74,7 +75,7 @@ final class CatalogEntities {
 		return List.copyOf(TYPES);
 	}
 
-	record Visual(String id, Identifier proxy, float scale, String name, boolean escapable) {
+	record Visual(String id, Identifier proxy, float scale, String name, boolean escapable, int rating) {
 		static Visual read(JsonObject entry) {
 			var appearance = entry.getAsJsonObject("stand_in");
 			var id = entry.get("id").getAsString();
@@ -84,11 +85,11 @@ final class CatalogEntities {
 				throw new IllegalArgumentException("Invalid appearance: " + proxy);
 			}
 			return new Visual(id, proxy, scale, entry.getAsJsonObject("names").get("en_us").getAsString(),
-					entry.get("escapable").getAsBoolean());
+					entry.get("escapable").getAsBoolean(), Abnormalities.rating(entry));
 		}
 	}
 
-	static class StandIn extends PathfinderMob {
+	static class StandIn extends PathfinderMob implements DangerRating {
 		private static final EntityDataAccessor<String> DEFINITION = SynchedEntityData.defineId(StandIn.class, EntityDataSerializers.STRING);
 		final Visual visual;
 		private MeleeAttackGoal pursuit;
@@ -102,6 +103,7 @@ final class CatalogEntities {
 		}
 
 		boolean hostile() { return pursuit != null; }
+		@Override public int dangerRating() { return appearance().rating(); }
 
 		@Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
 			super.defineSynchedData(builder);
