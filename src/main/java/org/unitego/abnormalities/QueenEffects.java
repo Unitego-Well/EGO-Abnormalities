@@ -11,7 +11,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import org.unitego.lobecorp.world.entity.combat.CombatData;
+import org.unitego.seedoflight.api.combat.CombatRelations;
 
 import java.util.Comparator;
 import java.util.List;
@@ -23,7 +23,7 @@ final class QueenEffects {
 	static boolean valid(AnimatedSpecimen queen, LivingEntity target, ServerLevel level) {
 		return target != queen && target.level() == level && target.isAlive() && !target.isSpectator()
 				&& queen.canAttack(target) && !queen.isAlliedTo(target)
-				&& !CombatData.get(level.getServer()).allied(queen.getUUID(), target.getUUID());
+				&& !CombatRelations.get(level.getServer()).allied(queen.getUUID(), target.getUUID());
 	}
 
 	static List<LivingEntity> near(ServerLevel level, AnimatedSpecimen queen, Vec3 center, double radius) {
