@@ -113,14 +113,28 @@ final class QueenCombat {
 		return false;
 	}
 
+	double commandPositionRange(Identifier id) {
+		var skill = QueenSkill.STARFALL;
+		return skill.id.equals(id) && skill.supports(queen.phase()) ? skill.range : 0;
+	}
+
+	boolean commandAt(Identifier id, Vec3 position) {
+		return position != null && commandPositionRange(id) > 0 && start(QueenSkill.STARFALL, null, position);
+	}
+
 	boolean start(QueenSkill skill, LivingEntity target) {
+		return start(skill, target, null);
+	}
+
+	private boolean start(QueenSkill skill, LivingEntity target, Vec3 position) {
 		if (!(queen.level() instanceof ServerLevel level) || !queen.isAlive() || queen.isNoAi()
 				|| ResourceBreaks.preventsCombat(queen) || !skill.supports(queen.phase()) || queen.getPersistentData().contains("containment:core")) {
 			return false;
 		}
 
 		long now = level.getGameTime();
-		if (remaining(skill, now) > 0 || skill.range > 0 && (target == null || !QueenEffects.valid(queen, target, level)
+		if (remaining(skill, now) > 0) return false;
+		if (position == null && skill.range > 0 && (target == null || !QueenEffects.valid(queen, target, level)
 				|| !skill.reaches(queen.distanceTo(target)) || !queen.hasLineOfSight(target))) {
 			return false;
 		}
@@ -130,7 +144,7 @@ final class QueenCombat {
 
 		var cast = new QueenCast(new QueenEffects(level, queen), skill, now,
 				skill == QueenSkill.ATTACK && (active != null || continueAttackUntil > now));
-		if (!cast.prepare(target)) {
+		if (!cast.prepare(target, position)) {
 			return false;
 		}
 		if (active != null) {

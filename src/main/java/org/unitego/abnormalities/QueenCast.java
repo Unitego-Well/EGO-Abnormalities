@@ -19,6 +19,7 @@ final class QueenCast {
 	private final long activation;
 	private long lastUpdate = Long.MIN_VALUE;
 	private UUID victim;
+	private Vec3 targetPosition;
 	private List<UUID> pillarTargets = List.of();
 	private List<Vec3> pillars;
 	private boolean pillarHit;
@@ -35,7 +36,12 @@ final class QueenCast {
 		endsAt = now + skill.length;
 	}
 
-	boolean prepare(LivingEntity target) {
+	boolean prepare(LivingEntity target, Vec3 position) {
+		if (position != null) {
+			if (skill != QueenSkill.STARFALL || target != null || !effects.validStarfallPosition(position)) return false;
+			targetPosition = position;
+			return true;
+		}
 		if (skill.range > 0) {
 			victim = target.getUUID();
 		}
@@ -140,7 +146,7 @@ final class QueenCast {
 			if (skill == QueenSkill.ATTACK && queen.distanceTo(target) > skill.range) {
 				return false;
 			}
-			effects.activate(skill, target);
+			effects.activate(skill, target, targetPosition);
 		}
 		return true;
 	}

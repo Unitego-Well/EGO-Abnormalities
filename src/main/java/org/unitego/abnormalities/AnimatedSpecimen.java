@@ -193,6 +193,14 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills
 		return combat != null && combat.command(id, target);
 	}
 
+	@Override public double commandPositionRange(Identifier id) {
+		return combat == null ? 0 : combat.commandPositionRange(id);
+	}
+
+	@Override public boolean commandSkillAt(Identifier id, Vec3 position) {
+		return combat != null && combat.commandAt(id, position);
+	}
+
 	@Override public boolean doHurtTarget(ServerLevel level, Entity victim) {
 		if (combat != null) return victim instanceof LivingEntity living && combat.start(phase() == 3 ? QueenSkill.MONSTER_BITE : QueenSkill.ATTACK, living);
 		return super.doHurtTarget(level, victim);

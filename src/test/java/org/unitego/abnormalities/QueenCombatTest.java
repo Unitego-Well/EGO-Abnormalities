@@ -26,6 +26,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.control.LookControl;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.storage.ValueInput;
@@ -158,6 +159,82 @@ class QueenCombatTest {
 
 	private int remaining(QueenSkill skill) {
 		return combat.offers().stream().filter(offer -> offer.id().equals(skill.id)).findFirst().orElseThrow().remainingTicks();
+	}
+
+	private void loadStarfallSite() {
+		var border = mock(WorldBorder.class, withSettings().mockMaker(MockMakers.INLINE));
+		when(level.getWorldBorder()).thenReturn(border);
+		when(border.isWithinBounds(any(BlockPos.class))).thenReturn(true);
+		when(level.isLoaded(any(BlockPos.class))).thenReturn(true);
+		when(level.hasChunksAt(any(BlockPos.class), any(BlockPos.class))).thenReturn(true);
+	}
+
+	@Test
+	void phaseTwoGroundStarfallIgnoresTheCurrentEnemyAndSpawnsOnceAfterWindup() {
+		loadStarfallSite();
+		when(queen.phase()).thenReturn(2);
+		when(queen.getTarget()).thenReturn(target);
+		var center = new Vec3(12, 0, 16);
+		assertEquals(20, combat.commandPositionRange(STARFALL.id));
+		assertFalse(combat.command(STARFALL.id, null));
+		assertTrue(combat.commandAt(STARFALL.id, center));
+		assertEquals(Map.of(STARFALL.id, 900L), cooldowns);
+		assertFalse(combat.command(STARFALL.id, target));
+		try (var stars = mockStatic(QueenStars.class, withSettings().mockMaker(MockMakers.INLINE))) {
+			tick(19);
+			stars.verifyNoInteractions();
+			move(target, new Vec3(3, 0, 0));
+			tick(20);
+			tick(20);
+			tick(30);
+			stars.verify(() -> QueenStars.starfall(level, queen, center));
+			stars.verifyNoMoreInteractions();
+		}
+		assertFalse(combat.commandAt(STARFALL.id, center));
+	}
+
+	@Test
+	void entityStarfallStillTracksTheVictimThroughWindup() {
+		assertTrue(combat.command(STARFALL.id, target));
+		var moved = new Vec3(6, 0, 1);
+		move(target, moved);
+		try (var stars = mockStatic(QueenStars.class, withSettings().mockMaker(MockMakers.INLINE))) {
+			tick(20);
+			stars.verify(() -> QueenStars.starfall(level, queen, moved));
+			stars.verifyNoMoreInteractions();
+		}
+	}
+
+	@Test
+	void onlyAvailableStarfallAcceptsGroundAndAnInvalidRequestNeverConsumesCooldown() {
+		loadStarfallSite();
+		var center = new Vec3(5, 0, 6);
+		for (var skill : QueenSkill.ALL) {
+			if (skill == STARFALL) continue;
+			assertEquals(0, combat.commandPositionRange(skill.id));
+			assertFalse(combat.commandAt(skill.id, center));
+		}
+		assertFalse(combat.commandAt(STARFALL.id, null));
+		assertFalse(combat.commandAt(STARFALL.id, new Vec3(0, 0, 20.001)));
+		assertFalse(combat.commandAt(STARFALL.id, new Vec3(Double.NaN, 0, 0)));
+		when(queen.phase()).thenReturn(3);
+		assertEquals(0, combat.commandPositionRange(STARFALL.id));
+		assertFalse(combat.commandAt(STARFALL.id, center));
+		assertTrue(cooldowns.isEmpty());
+		verify(queen.getNavigation(), never()).stop();
+	}
+
+	@Test
+	void starfallRechecksVisibilityAtActivationWithoutFallingBackToAnEnemy() {
+		loadStarfallSite();
+		when(queen.getTarget()).thenReturn(target);
+		assertTrue(combat.commandAt(STARFALL.id, new Vec3(0, 0, 7)));
+		doReturn(new BlockHitResult(new Vec3(0, 1, 3), Direction.NORTH, new BlockPos(0, 1, 3), false))
+				.when(level).clip(any(ClipContext.class));
+		try (var stars = mockStatic(QueenStars.class, withSettings().mockMaker(MockMakers.INLINE))) {
+			tick(20);
+			stars.verifyNoInteractions();
+		}
 	}
 
 	@Test

@@ -23,6 +23,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatRelations;
+import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.control.Stun;
 import org.unitego.seedoflight.api.hitbox.CylinderSize;
 import org.unitego.seedoflight.api.hitbox.HitboxGeometry;
@@ -108,7 +109,11 @@ final class QueenEffects {
 		return offset.horizontalDistanceSqr() > 0 ? offset.multiply(1, 0, 1).normalize() : Vec3.directionFromRotation(0, queen.getYRot());
 	}
 
-	void activate(QueenSkill skill, LivingEntity target) {
+	boolean validStarfallPosition(Vec3 position) {
+		return queen.level() == level && CommandSkills.canTargetPosition(queen, position, QueenSkill.STARFALL.range);
+	}
+
+	void activate(QueenSkill skill, LivingEntity target, Vec3 position) {
 		switch (skill) {
 			case DAMAGE_REDUCTION -> queen.addEffect(new MobEffectInstance(
 					QueenMobEffects.QUEEN_DAMAGE_REDUCTION, QueenMobEffects.REDUCTION_TICKS));
@@ -131,7 +136,9 @@ final class QueenEffects {
 			case REPEL -> repel();
 			case TAIL_WHIP -> tailWhip();
 			case STARFALL -> {
-				if (queen.hasLineOfSight(target) && queen.distanceTo(target) <= skill.range) {
+				if (position != null) {
+					if (validStarfallPosition(position)) QueenStars.starfall(level, queen, position);
+				} else if (queen.hasLineOfSight(target) && queen.distanceTo(target) <= skill.range) {
 					QueenStars.starfall(level, queen, target.position());
 				}
 			}
