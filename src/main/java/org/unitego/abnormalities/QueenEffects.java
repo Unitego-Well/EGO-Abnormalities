@@ -1,23 +1,61 @@
 package org.unitego.abnormalities;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.effect.MobEffectCategory;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
+import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatRelations;
+import org.unitego.seedoflight.api.control.Stun;
+import org.unitego.seedoflight.api.hitbox.CylinderSize;
+import org.unitego.seedoflight.api.hitbox.HitboxGeometry;
+import org.unitego.seedoflight.api.hitbox.HitboxGeometry.Pose;
+import org.unitego.seedoflight.api.hitbox.RingCylinderSize;
+import org.unitego.seedoflight.api.hitbox.SectorCylinderSize;
+import org.unitego.seedoflight.api.hitbox.SphereSize;
+import org.unitego.seedoflight.api.transform.LcTransform;
+import org.unitego.seedoflight.api.virtual.VirtualSpace;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 final class QueenEffects {
-	private QueenEffects() {}
+	private static final ResourceKey<DamageType> DAMAGE_TYPE =
+			ResourceKey.create(Registries.DAMAGE_TYPE, Identifier.parse("lobecorp:implicit_red_skill"));
+	private static final double PILLAR_RADIUS = 1.5;
+	private static final double TELEPORT_RANGE = 30;
+	private static final int WAVE_DURATION = 20;
+	private static final double WAVE_STEP = (10.0 - 1.0) / (WAVE_DURATION - 1) * 2;
+	final ServerLevel level;
+	final AnimatedSpecimen queen;
+	private final QueenCombat combat;
+
+	QueenEffects(ServerLevel level, AnimatedSpecimen queen, QueenCombat combat) {
+		this.level = level;
+		this.queen = queen;
+		this.combat = combat;
+	}
 
 	static boolean valid(AnimatedSpecimen queen, LivingEntity target, ServerLevel level) {
 		return target != queen && target.level() == level && target.isAlive() && !target.isSpectator()
@@ -31,80 +69,261 @@ final class QueenEffects {
 						&& (!(entity instanceof Player) || queen.hostile()) && queen.hasLineOfSight(entity));
 	}
 
-	static void apply(ServerLevel level, AnimatedSpecimen queen, LivingEntity target, QueenSkill skill, int frame, UUID marked) {
-		var origin = queen.position();
-		var direction = target.position().subtract(origin).normalize();
+	List<LivingEntity> targets(LivingEntity primary, double range) {
+		if (queen.distanceTo(primary) > range || !queen.hasLineOfSight(primary)) {
+			return List.of();
+		}
+		if (queen.phase() != 2) {
+			return List.of(primary);
+		}
+
+		var targets = new ArrayList<LivingEntity>(3);
+		targets.add(primary);
+		near(level, queen, queen.position(), range).stream().filter(candidate -> candidate != primary)
+				.sorted(Comparator.comparingDouble(candidate -> queen.distanceToSqr(candidate)))
+				.limit(2).forEach(targets::add);
+		return targets;
+	}
+
+	List<LivingEntity> contacts(Pose pose) {
+		return level.getEntitiesOfClass(LivingEntity.class, HitboxGeometry.boundingBox(pose),
+				entity -> (!(entity instanceof Player) || queen.hostile()) && valid(queen, entity, level)
+						&& HitboxGeometry.intersects(pose, entity.getBoundingBox()));
+	}
+
+	boolean hit(LivingEntity target, double factor) {
+		return damage(target, queen.getAttributeValue(Attributes.ATTACK_DAMAGE) * factor);
+	}
+
+	boolean damage(LivingEntity target, double amount) {
+		if (combat.marked(target, level.getGameTime())) {
+			amount *= 1.5;
+		}
+		var source = new DamageSource(level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(DAMAGE_TYPE), queen, queen);
+		return target.hurtServer(level, source, (float) amount);
+	}
+
+	static void push(LivingEntity target, Vec3 direction, double horizontal, double vertical) {
+		var velocity = direction.multiply(1, 0, 1).normalize().scale(horizontal).add(0, vertical, 0);
+		target.setDeltaMovement(target.getDeltaMovement().add(velocity));
+		target.hurtMarked = true;
+	}
+
+	private Vec3 horizontal(Vec3 offset) {
+		return offset.horizontalDistanceSqr() > 0 ? offset.multiply(1, 0, 1).normalize() : Vec3.directionFromRotation(0, queen.getYRot());
+	}
+
+	void activate(QueenSkill skill, LivingEntity target) {
 		switch (skill) {
 			case DAMAGE_REDUCTION -> queen.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 100, 1));
-			case PURIFICATION -> {
-				for (var effect : List.copyOf(queen.getActiveEffects())) {
-					if (effect.getEffect().value().getCategory() == MobEffectCategory.HARMFUL) queen.removeEffect(effect.getEffect());
+			case PURIFICATION -> purify();
+			case MARK -> {
+				var selected = targets(target, skill.range);
+				if (!selected.isEmpty()) {
+					combat.mark(selected, level.getGameTime());
+					selected.forEach(entity -> entity.addEffect(new MobEffectInstance(MobEffects.GLOWING, 1200)));
 				}
 			}
-			case MARK -> target.addEffect(new MobEffectInstance(MobEffects.GLOWING, 1200));
-			case SLOWNESS -> near(level, queen, target.position(), 5).forEach(entity -> entity.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 100, 1)));
-			case BLINK, TELEPORT -> {
-				if (frame != 0) return;
-				var end = skill == QueenSkill.BLINK ? origin.subtract(queen.getLookAngle().scale(5)) : target.position().subtract(direction.scale(3));
-				var pos = BlockPos.containing(end);
-				if (level.isLoaded(pos) && level.getWorldBorder().isWithinBounds(pos)) queen.randomTeleport(end.x, end.y, end.z, true);
-			}
-			case ATTACK, MONSTER_BITE -> {
-				if (frame == 0) hit(level, queen, target, skill == QueenSkill.ATTACK ? 1 : 1.8, marked);
-			}
-			case REPEL, TAIL_WHIP, SPIN, SWEEP -> {
-				if (skill == QueenSkill.SPIN || skill == QueenSkill.SWEEP) QueenStars.scatter(level, queen, direction, skill == QueenSkill.SPIN);
-				double radius = switch (skill) { case REPEL -> 10; case TAIL_WHIP -> 6.5; case SWEEP -> 12; default -> 5; };
-				for (var victim : near(level, queen, origin, radius)) {
-					if (skill == QueenSkill.SWEEP && victim.position().subtract(origin).normalize().dot(direction) < 0.5) continue;
-					hit(level, queen, victim, skill == QueenSkill.REPEL ? 0.5 : 1, marked);
-					if (skill == QueenSkill.REPEL || skill == QueenSkill.TAIL_WHIP) victim.knockback(1.5, origin.x - victim.getX(), origin.z - victim.getZ());
+			case SLOWNESS -> {
+				for (var selected : targets(target, skill.range)) {
+					for (var enemy : contacts(new Pose(new SphereSize(5), selected.position(), Vec3.ZERO))) {
+						if (queen.hasLineOfSight(enemy)) {
+							enemy.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 100, 1));
+						}
+					}
 				}
 			}
-			case DASH, HATRED_CHARGE -> {
-				if (queen.distanceToSqr(target) > 4) queen.setDeltaMovement(direction.scale(skill == QueenSkill.DASH ? 1.4 : 0.85));
-				else hit(level, queen, target, 1.5, marked);
-			}
-			case STARFALL -> QueenStars.starfall(level, queen, target.position());
-			case PILLAR_OF_LIGHT -> {
-				var center = target.position();
-				level.sendParticles(ParticleTypes.END_ROD, center.x, center.y + 2, center.z, 24, 0.6, 2, 0.6, 0.02);
-				for (var victim : near(level, queen, center, 1.5)) hit(level, queen, victim, 1.5, marked);
-			}
-			case CONVERGENT -> {
-				if (frame == skill.duration - 1) near(level, queen, origin, 4).forEach(entity -> hit(level, queen, entity, 2, marked));
-				else if (frame % 4 == 0) near(level, queen, origin, 10).forEach(entity -> entity.setDeltaMovement(origin.subtract(entity.position()).normalize().scale(0.55)));
+			case ATTACK, SPIN, SWEEP -> melee(skill, target);
+			case REPEL -> repel();
+			case TAIL_WHIP -> tailWhip();
+			case STARFALL -> {
+				if (queen.hasLineOfSight(target) && queen.distanceTo(target) <= skill.range) {
+					QueenStars.starfall(level, queen, target.position());
+				}
 			}
 			case EFRACTION -> QueenStars.refract(level, queen, target.getBoundingBox().getCenter());
-			case STAR_BEAM, LASER, CATACLYSM_BEAM -> {
-				if (frame % 5 == 0) beam(level, queen, target.getEyePosition(), marked);
+			default -> throw new IllegalArgumentException(skill.name());
+		}
+	}
+
+	private static boolean harmful(Attribute attribute, AttributeModifier modifier) {
+		if (modifier.amount() == 0) {
+			return false;
+		}
+		boolean increase = modifier.amount() > 0;
+		return attribute == CombatAttributes.DAMAGE_TAKEN.get() ? increase : attribute.getStyle(increase) == ChatFormatting.RED;
+	}
+
+	static boolean needsPurification(AnimatedSpecimen queen) {
+		if (queen.getActiveEffects().stream().anyMatch(effect -> effect.getEffect().value().getCategory() == MobEffectCategory.HARMFUL)) {
+			return true;
+		}
+		return BuiltInRegistries.ATTRIBUTE.listElements().anyMatch(holder -> {
+			var attribute = queen.getAttribute(holder);
+			return attribute != null && attribute.getModifiers().stream().anyMatch(modifier -> harmful(holder.value(), modifier));
+		});
+	}
+
+	private void purify() {
+		for (var effect : List.copyOf(queen.getActiveEffects())) {
+			if (effect.getEffect().value().getCategory() == MobEffectCategory.HARMFUL) {
+				queen.removeEffect(effect.getEffect());
 			}
-			case HELIX_BEAM -> {
-				if (frame % 4 != 0) return;
-				for (int ray = 0; ray < 8; ray++) {
-					double angle = Math.PI * (ray / 4.0 + frame / 50.0);
-					beam(level, queen, queen.getEyePosition().add(24 * Math.cos(angle), Math.sin(angle * 2) * 3, 24 * Math.sin(angle)), marked);
+		}
+		BuiltInRegistries.ATTRIBUTE.listElements().forEach(holder -> {
+			var attribute = queen.getAttribute(holder);
+			if (attribute != null) {
+				for (var modifier : List.copyOf(attribute.getModifiers())) {
+					if (harmful(holder.value(), modifier)) {
+						attribute.removeModifier(modifier);
+					}
+				}
+			}
+		});
+	}
+
+	boolean pillars(List<Vec3> positions) {
+		boolean hit = false;
+		for (var center : positions) {
+			level.sendParticles(ParticleTypes.END_ROD, center.x, center.y + 2, center.z, 24, 0.6, 2, 0.6, 0.02);
+			var pose = new Pose(new CylinderSize(PILLAR_RADIUS, PILLAR_RADIUS * 2), center, Vec3.ZERO);
+			for (var enemy : contacts(pose)) {
+				Vec3 offset = enemy.position().subtract(center);
+				if (offset.horizontalDistanceSqr() <= PILLAR_RADIUS * PILLAR_RADIUS && Math.abs(offset.y) <= PILLAR_RADIUS) {
+					hit |= hit(enemy, 3);
+				}
+			}
+		}
+		return hit;
+	}
+
+	private static Vec3 yaw(Vec3 direction) {
+		return new Vec3(0, Math.toDegrees(Math.atan2(direction.x, direction.z)), 0);
+	}
+
+	private void melee(QueenSkill skill, LivingEntity target) {
+		boolean spin = skill == QueenSkill.SPIN;
+		var direction = spin ? Vec3.directionFromRotation(0, queen.getYRot()) : horizontal(target.position().subtract(queen.position()));
+		var center = queen.getBoundingBox().getCenter();
+		var pose = new Pose(spin ? new CylinderSize(4, 4) : new SectorCylinderSize(4, 4, 90), center, yaw(direction));
+		for (var enemy : contacts(pose)) {
+			if (queen.hasLineOfSight(enemy) && Math.abs(enemy.getBoundingBox().getCenter().y - center.y) <= 2 && hit(enemy, 1)) {
+				push(enemy, horizontal(enemy.position().subtract(queen.position())), 1.5, 0);
+			}
+		}
+		if (skill != QueenSkill.ATTACK) {
+			QueenStars.scatter(level, queen, direction, spin);
+		}
+	}
+
+	void bite(Vec3 direction) {
+		var pose = new Pose(new SectorCylinderSize(4.5, 3, 100), queen.getBoundingBox().getCenter(), yaw(direction));
+		for (var enemy : contacts(pose)) {
+			hit(enemy, 1.8);
+		}
+	}
+
+	void charge(Vec3 direction, Set<UUID> struck) {
+		var pose = new Pose(new CylinderSize(2.2, 2.8), queen.getBoundingBox().getCenter(), Vec3.ZERO);
+		for (var enemy : contacts(pose)) {
+			if (!struck.contains(enemy.getUUID()) && hit(enemy, 2)) {
+				struck.add(enemy.getUUID());
+				push(enemy, direction, 1.4, 0.65);
+			}
+		}
+	}
+
+	private void tailWhip() {
+		var pose = new Pose(new CylinderSize(6.5, 3), queen.position().add(0, 1.5, 0), Vec3.ZERO);
+		for (var enemy : contacts(pose)) {
+			if (hit(enemy, 2.2)) {
+				enemy.addEffect(new MobEffectInstance(Stun.EFFECT, 30, 0));
+				push(enemy, horizontal(enemy.position().subtract(queen.position())), 1.65, 0.55);
+			}
+		}
+	}
+
+	private void repel() {
+		var center = queen.position();
+		var anchor = new LcTransform(center, new Quaternionf(), new Vec3(1, 1, 1));
+		var struck = new HashSet<UUID>();
+		VirtualSpace.of(level).spawn(anchor, WAVE_DURATION, VirtualSpace.whilePresent(level, queen), node -> {
+			if (!queen.starsActive() || !level.isLoaded(BlockPos.containing(center))) {
+				return false;
+			}
+			double radius = Math.min(10, 1 + (node.age() - 1) * WAVE_STEP);
+			double previous = node.age() == 1 ? 0 : radius - WAVE_STEP;
+			for (var enemy : contacts(new Pose(new RingCylinderSize(radius, 3, 2), center, Vec3.ZERO))) {
+				var offset = enemy.position().subtract(center);
+				double distance = offset.horizontalDistance();
+				double width = enemy.getBbWidth() * 0.5;
+				if (distance + width < previous || distance - width > radius || !struck.add(enemy.getUUID())) {
+					continue;
+				}
+				double attenuation = Math.max(0.1, 1 - 0.9 * distance / 10);
+				if (hit(enemy, 0.5 * attenuation)) {
+					enemy.addEffect(new MobEffectInstance(Stun.EFFECT, 50, 2));
+				}
+				push(enemy, horizontal(offset), 10.0 / 3 * attenuation, 0.5 / 3 * attenuation);
+			}
+			return radius < 10;
+		});
+	}
+
+	void converge(int frame) {
+		var center = queen.getBoundingBox().getCenter();
+		for (var enemy : contacts(new Pose(new SphereSize(10), center, Vec3.ZERO))) {
+			if (!queen.hasLineOfSight(enemy)) {
+				continue;
+			}
+			var delta = center.subtract(enemy.getBoundingBox().getCenter());
+			var impulse = delta.multiply(1, 0, 1).normalize().scale(0.05);
+			if (frame % (QueenSkill.CONVERGENT.duration / 6) == 0) {
+				impulse = impulse.add(delta.normalize().scale(0.5));
+			}
+			enemy.setDeltaMovement(enemy.getDeltaMovement().add(impulse));
+			enemy.hurtMarked = true;
+		}
+		if (frame == QueenSkill.CONVERGENT.duration) {
+			for (var enemy : contacts(new Pose(new SphereSize(4), center, Vec3.ZERO))) {
+				if (queen.hasLineOfSight(enemy)) {
+					hit(enemy, 2);
 				}
 			}
 		}
 	}
 
-	private static void beam(ServerLevel level, AnimatedSpecimen queen, Vec3 end, UUID marked) {
-		var start = queen.getEyePosition();
-		var delta = end.subtract(start);
-		for (var victim : level.getEntitiesOfClass(LivingEntity.class, new AABB(start, end).inflate(0.4))) {
-			if (victim == queen || victim instanceof Player && !queen.hostile() || victim.getBoundingBox().inflate(0.4).clip(start, end).isEmpty()) continue;
-			if (valid(queen, victim, level) && queen.hasLineOfSight(victim)) hit(level, queen, victim, 1, marked);
+	Vec3 teleportDestination(LivingEntity target) {
+		if (queen.isPassenger()) {
+			return null;
 		}
-		for (int step = 1; step <= 8; step++) {
-			var point = start.add(delta.scale(step / 8.0));
-			level.sendParticles(ParticleTypes.END_ROD, point.x, point.y, point.z, 1, 0, 0, 0, 0);
+		var offset = horizontal(queen.position().subtract(target.position()));
+		for (int direction = 0; direction < 8; direction++) {
+			var horizontal = offset.yRot((float) (direction * Math.TAU / 8)).scale(3.5);
+			for (int height = -2; height <= 2; height++) {
+				var destination = target.position().add(horizontal).add(0, height, 0);
+				if (safe(destination)) {
+					return destination;
+				}
+			}
 		}
+		return null;
 	}
 
-	private static void hit(ServerLevel level, AnimatedSpecimen queen, LivingEntity target, double factor, UUID marked) {
-		double amount = queen.getAttributeValue(Attributes.ATTACK_DAMAGE) * factor;
-		if (target.getUUID().equals(marked)) amount *= 1.25;
-		target.hurtServer(level, queen.damageSources().mobAttack(queen), (float) amount);
+	private boolean safe(Vec3 destination) {
+		var bounds = queen.getBoundingBox().move(destination.subtract(queen.position()));
+		return queen.position().distanceToSqr(destination) <= TELEPORT_RANGE * TELEPORT_RANGE
+				&& level.isLoaded(BlockPos.containing(destination)) && level.getWorldBorder().isWithinBounds(bounds)
+				&& level.noCollision(queen, bounds) && !level.containsAnyLiquid(bounds)
+				&& !level.noCollision(queen, bounds.move(0, -0.05, 0));
+	}
+
+	void teleport(Vec3 destination) {
+		if (safe(destination)) {
+			queen.getNavigation().stop();
+			queen.setDeltaMovement(Vec3.ZERO);
+			queen.teleportTo(destination.x, destination.y, destination.z);
+			queen.resetFallDistance();
+		}
 	}
 }

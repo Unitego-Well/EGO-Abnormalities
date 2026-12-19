@@ -59,6 +59,12 @@ final class QueenStars {
 		}
 	}
 
+	static void trail(ServerLevel level, AnimatedSpecimen queen, Vec3 position) {
+		var star = create(level, queen, NORMAL.get(), StarSize.MEDIUM, position, Vec3.ZERO);
+		star.setStationary(40);
+		level.addFreshEntity(star);
+	}
+
 	static void starfall(ServerLevel level, AnimatedSpecimen queen, Vec3 center) {
 		var anchor = new LcTransform(center, new Quaternionf(), new Vec3(1, 1, 1));
 		int interval = queen.phase() == 2 ? 5 : 10;

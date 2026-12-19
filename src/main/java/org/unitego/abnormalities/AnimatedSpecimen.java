@@ -33,10 +33,11 @@ import org.unitego.abnormalities.CatalogEntities.Visual;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CommandSkills;
+import org.unitego.seedoflight.api.control.Stun;
 
 import java.util.List;
 
-final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills {
+final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills, Stun.Interruptible {
 	private static final EntityDataAccessor<Integer> PHASE = SynchedEntityData.defineId(AnimatedSpecimen.class, EntityDataSerializers.INT);
 	private static final EntityDataAccessor<Boolean> HOVERING = SynchedEntityData.defineId(AnimatedSpecimen.class, EntityDataSerializers.BOOLEAN);
 	private static final Identifier POWER = Identifier.parse("lobecorp:queen_phase_two_attack_damage");
@@ -76,6 +77,7 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills
 		builder.define(HOVERING, false);
 	}
 	int phase() { return getEntityData().get(PHASE); }
+	boolean phaseProtected() { return protectedTicks > 0; }
 	boolean hovering() { return getEntityData().get(HOVERING); }
 	boolean starsActive() { return combat != null && isAlive() && !isNoAi() && !ResourceBreaks.preventsCombat(this) && !getPersistentData().contains("containment:core"); }
 	boolean starTarget(LivingEntity target) {
@@ -177,6 +179,12 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills
 		if (!active && combat != null) combat.interrupt();
 	}
 
+	@Override public void interruptForStun() {
+		if (combat != null) {
+			combat.interrupt();
+		}
+	}
+
 	@Override public List<Offer> commandSkills() {
 		return combat == null || getPersistentData().contains("containment:core") ? List.of() : combat.offers();
 	}
@@ -219,6 +227,8 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills
 			});
 			QueenSkill.ALL.stream().map(skill -> skill.animation).distinct().forEach(name ->
 					controller.triggerableAnim(name, RawAnimation.begin().thenPlay(name)));
+			controller.triggerableAnim("attack2", RawAnimation.begin().thenPlay("attack2"));
+			controller.triggerableAnim("aim2", RawAnimation.begin().thenPlay("aim2"));
 			controllers.add(controller);
 		}
 	}

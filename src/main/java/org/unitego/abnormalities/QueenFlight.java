@@ -22,6 +22,19 @@ final class QueenFlight {
 		lastPosition = null;
 	}
 
+	boolean risingForEntry(LivingEntity target) {
+		if (queen.phaseProtected()) {
+			double remaining = ground() + 3 - queen.getY();
+			if (remaining > 0.6) {
+				queen.hover(new Vec3(0, Math.clamp(remaining * 0.25, 0.05, 0.35), 0));
+				queen.getLookControl().setLookAt(target, 45, 45);
+				return true;
+			}
+		}
+		queen.hover(Vec3.ZERO);
+		return false;
+	}
+
 	void update(LivingEntity target, long now) {
 		if (queen.phase() == 3 || queen.isPassenger()) {
 			stop();
