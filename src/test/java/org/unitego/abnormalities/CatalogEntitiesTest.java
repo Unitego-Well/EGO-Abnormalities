@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent;
 import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent;
 import org.unitego.seedoflight.api.containment.GatherWorkProgramsEvent;
+import org.unitego.seedoflight.api.containment.ToolProgram;
 import org.unitego.seedoflight.api.containment.WorkRisk;
 
 import java.io.IOException;
@@ -107,6 +108,21 @@ class CatalogEntitiesTest {
 			assertFalse(work.containsKey(species));
 			assertEquals(3, tool.stages().size());
 		});
+	}
+
+	@Test
+	void toolsRetainTheirOwnCatalystRatingAndTimedRetaliation() {
+		var tools = NeoForge.EVENT_BUS.post(new GatherToolProgramsEvent()).defaults();
+		assertEquals(10, tools.values().stream().filter(tool -> !tool.risk().retaliation().isEmpty()).count());
+		tools.values().forEach(tool -> assertEquals(tool.mode() == ToolProgram.Mode.INSTANT, tool.risk().retaliation().isEmpty()));
+		var adjustment = tools.get(Identifier.parse("lobecorp:behavior_adjustment"));
+		assertEquals(new WorkRisk(0, false, Map.of(WorkRisk.Channel.SPIRIT, 4F), 2), adjustment.risk());
+		var notes = tools.get(Identifier.parse("lobecorp:notes_from_a_crazed_researcher"));
+		assertEquals(new WorkRisk(0, false, Map.of(WorkRisk.Channel.PHYSICS, 8F), 3), notes.risk());
+		var happy = tools.get(Identifier.parse("lobecorp:you_must_be_happy"));
+		assertEquals(400, happy.duration());
+		assertEquals(new WorkRisk(0, false, Map.of(WorkRisk.Channel.PHYSICS, 6F), 1), happy.risk());
+		assertEquals(4, tools.get(Identifier.parse("lobecorp:express_train_to_hell")).risk().rating());
 	}
 
 	@Test

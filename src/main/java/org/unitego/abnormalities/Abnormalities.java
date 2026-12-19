@@ -87,6 +87,9 @@ public final class Abnormalities {
 				}
 				if (entry.get("kind").getAsString().equals("TOOL")) {
 					var tool = entry.getAsJsonObject("tool");
+					var work = entry.getAsJsonObject("work");
+					work.addProperty("rating", rating(entry));
+					tool.add("risk", work);
 					tool.add("research_stages", entry.get("research_stages"));
 					if (tool.has("effect")) tool.addProperty("effect", "lobecorp:" + tool.get("effect").getAsString().toLowerCase(Locale.ROOT));
 					tools.put(profile.id(), ToolProgram.CODEC.parse(JsonOps.INSTANCE, tool).getOrThrow());
