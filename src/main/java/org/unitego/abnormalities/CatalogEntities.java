@@ -6,6 +6,7 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
@@ -22,21 +23,25 @@ import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.unitego.seedoflight.api.combat.DangerRating;
+import org.unitego.seedoflight.api.containment.FacilityService;
+import org.unitego.seedoflight.api.containment.SpecimenIdentity;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 final class CatalogEntities {
 	static final DeferredRegister.Entities REGISTER = DeferredRegister.createEntities("lobecorp");
 	private static final List<DeferredHolder<EntityType<?>, EntityType<StandIn>>> TYPES = new ArrayList<>();
 	static final EnumMap<Signature, DeferredHolder<EntityType<?>, EntityType<AnimatedSpecimen>>> ANIMATED = new EnumMap<>(Signature.class);
 	private static final Map<String, Visual> APPEARANCES = new HashMap<>();
-	private static final Visual FALLBACK = new Visual("stand_in_abnormality", Identifier.withDefaultNamespace("pig"), 1, "Abnormality", false, 0);
-	static final DeferredHolder<EntityType<?>, EntityType<StandIn>> LEGACY = REGISTER.registerEntityType("stand_in_abnormality",
-			(type, level) -> new StandIn(type, level, FALLBACK), MobCategory.MISC, builder -> builder.sized(0.6F, 1.4F));
+	private static final Visual FALLBACK = new Visual(Identifier.parse("lobecorp:stand_in_abnormality"), false,
+			Identifier.withDefaultNamespace("pig"), 1, "Abnormality", false, 0);
+	static final DeferredHolder<EntityType<?>, EntityType<StandIn>> LEGACY = REGISTER.registerEntityType(FALLBACK.id(),
+			LegacyStandIn::new, MobCategory.MISC, builder -> builder.sized(0.6F, 1.4F));
 
 	enum Signature {
 		RABBITS("training_rabbits"), QUEEN("the_queen_of_hatred");
@@ -52,13 +57,14 @@ final class CatalogEntities {
 		QueenStars.init(bus);
 		for (var visual : visuals) {
 			if (visual.proxy == null) {
-				var signature = Signature.from(visual.id);
-				ANIMATED.put(signature, REGISTER.registerEntityType(visual.id, (type, level) -> new AnimatedSpecimen(type, level, visual, signature),
+				var signature = Signature.from(visual.id());
+				ANIMATED.put(signature, REGISTER.registerEntityType(visual.id(), (type, level) -> new AnimatedSpecimen(type, level, visual, signature),
 						MobCategory.CREATURE, builder -> signature == Signature.QUEEN
 								? builder.sized(0.6F, 1.8F).eyeHeight(1.62F) : builder.sized(0.625F, 1.375F).eyeHeight(1F)));
 				continue;
 			}
-			APPEARANCES.put("lobecorp:" + visual.id(), visual);
+			APPEARANCES.put(visual.definition().toString(), visual);
+			if (!visual.dedicated()) continue;
 			TYPES.add(REGISTER.registerEntityType(visual.id(), (type, level) -> new StandIn(type, level, visual),
 					MobCategory.CREATURE, builder -> builder.sized(0.6F, 1.4F)));
 		}
@@ -75,17 +81,40 @@ final class CatalogEntities {
 		return List.copyOf(TYPES);
 	}
 
-	record Visual(String id, Identifier proxy, float scale, String name, boolean escapable, int rating) {
+	record Visual(Identifier definition, boolean dedicated, Identifier proxy, float scale, String name, boolean escapable, int rating) {
+		String id() { return definition.getPath(); }
+
 		static Visual read(JsonObject entry) {
+			var definition = Identifier.fromNamespaceAndPath("lobecorp", entry.get("id").getAsString());
+			var nativeEntity = entry.get("native_entity");
+			boolean dedicated = nativeEntity != null && !nativeEntity.isJsonNull() && !nativeEntity.getAsString().isBlank();
+			if (dedicated && !definition.equals(Identifier.parse(nativeEntity.getAsString()))) {
+				throw new IllegalArgumentException("Mismatched native entity for " + definition);
+			}
 			var appearance = entry.getAsJsonObject("stand_in");
-			var id = entry.get("id").getAsString();
-			var proxy = appearance == null ? null : Identifier.parse(appearance.get("entity_type").getAsString());
-			float scale = appearance == null ? 1 : appearance.get("scale").getAsFloat();
+			Identifier proxy = dedicated ? null : FALLBACK.proxy();
+			if (appearance != null) proxy = Identifier.parse(appearance.get("entity_type").getAsString());
+			float scale = appearance == null || !appearance.has("scale") ? 1 : appearance.get("scale").getAsFloat();
 			if (proxy != null && !proxy.getNamespace().equals("minecraft") || !(scale > 0) || !Float.isFinite(scale)) {
 				throw new IllegalArgumentException("Invalid appearance: " + proxy);
 			}
-			return new Visual(id, proxy, scale, entry.getAsJsonObject("names").get("en_us").getAsString(),
-					entry.get("escapable").getAsBoolean(), Abnormalities.rating(entry));
+			boolean escapable = entry.has("escapable") && entry.get("escapable").getAsBoolean();
+			if (escapable && entry.has("kind") && "TOOL".equals(entry.get("kind").getAsString())) {
+				throw new IllegalArgumentException("Tool cannot escape: " + definition);
+			}
+			return new Visual(definition, dedicated, proxy, scale, entry.getAsJsonObject("names").get("en_us").getAsString(),
+					escapable, Abnormalities.rating(entry));
+		}
+	}
+
+	private static final class LegacyStandIn extends StandIn implements SpecimenIdentity {
+		private LegacyStandIn(EntityType<StandIn> type, Level level) {
+			super(type, level, FALLBACK);
+		}
+
+		@Override public Optional<Identifier> definitionId() {
+			var profile = appearance();
+			return profile == FALLBACK ? Optional.empty() : Optional.of(profile.definition());
 		}
 	}
 
@@ -114,7 +143,22 @@ final class CatalogEntities {
 			return visual == FALLBACK ? APPEARANCES.getOrDefault(getEntityData().get(DEFINITION), FALLBACK) : visual;
 		}
 
+		private boolean canEscape() {
+			var profile = appearance();
+			if (profile == FALLBACK) return false;
+			if (level() instanceof ServerLevel level && level.getServer().isSameThread()) {
+				return FacilityService.find(level.getServer()).flatMap(service -> service.program(profile.definition()))
+						.map(program -> program.risk().escapable()).orElse(profile.escapable());
+			}
+			return profile.escapable();
+		}
+
 		void escaped(boolean active) {
+			if (visual.proxy() != null) {
+				boolean escapable = canEscape();
+				setInvulnerable(!escapable);
+				active = active && escapable;
+			}
 			if (active == (pursuit != null)) return;
 			if (active) {
 				pursuit = new MeleeAttackGoal(this, 1, true);
@@ -135,18 +179,30 @@ final class CatalogEntities {
 		protected void addAdditionalSaveData(ValueOutput output) {
 			super.addAdditionalSaveData(output);
 			output.putBoolean("escaped", pursuit != null);
-			var definition = getEntityData().get(DEFINITION);
-			if (visual == FALLBACK && !definition.isEmpty()) output.store("definition", Identifier.CODEC, Identifier.parse(definition));
+			if (visual == FALLBACK) {
+				var definition = getEntityData().get(DEFINITION);
+				if (!definition.isEmpty()) output.store("definition", Identifier.CODEC, Identifier.parse(definition));
+			} else if (visual.proxy() != null) {
+				output.store("definition", Identifier.CODEC, visual.definition());
+			}
 		}
 
 		@Override
 		protected void readAdditionalSaveData(ValueInput input) {
 			super.readAdditionalSaveData(input);
-			if (visual == FALLBACK) {
-				getEntityData().set(DEFINITION, input.read("definition", Identifier.CODEC).map(Identifier::toString).orElse(""));
-				setInvulnerable(!appearance().escapable());
+			boolean active = input.getBooleanOr("escaped", false);
+			if (visual.proxy() != null) {
+				setPersistenceRequired();
+				if (visual == FALLBACK) {
+					var definition = input.read("definition", Identifier.CODEC).map(Identifier::toString).orElse("");
+					if (hostile() && !getEntityData().get(DEFINITION).equals(definition)) escaped(false);
+					getEntityData().set(DEFINITION, definition);
+				} else if (active && input.keySet().contains("definition")) {
+					// Earlier standalone saves omitted the key. An explicit conflict cannot transfer a breach.
+					active = input.read("definition", Identifier.CODEC).filter(visual.definition()::equals).isPresent();
+				}
 			}
-			escaped(input.getBooleanOr("escaped", false));
+			escaped(active);
 		}
 
 		@Override

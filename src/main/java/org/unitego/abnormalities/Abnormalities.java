@@ -22,11 +22,13 @@ import org.unitego.seedoflight.api.containment.WorkProgram;
 import org.unitego.seedoflight.api.containment.WorkRisk;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -65,49 +67,54 @@ public final class Abnormalities {
 	               Map<Identifier, ToolProgram> tools) {}
 
 	static Catalog load() {
-		var resource = Abnormalities.class.getResourceAsStream("/data/ego_abnormalities/catalog/abnormalities.json");
+		return load(Abnormalities.class.getResourceAsStream("/data/ego_abnormalities/catalog/abnormalities.json"));
+	}
+
+	static Catalog load(InputStream resource) {
 		try (var reader = new InputStreamReader(Objects.requireNonNull(resource, "Missing catalog"), StandardCharsets.UTF_8)) {
 			var root = JsonParser.parseReader(reader).getAsJsonObject();
 			if (root.get("schema_version").getAsInt() != 1) throw new IllegalArgumentException("Unsupported catalog schema");
-			var profiles = new ArrayList<Profile>();
+			var profiles = new LinkedHashMap<Identifier, Profile>();
 			var visuals = new ArrayList<CatalogEntities.Visual>();
 			var programs = new HashMap<Identifier, WorkProgram>();
 			var tools = new HashMap<Identifier, ToolProgram>();
 			for (var value : root.getAsJsonArray("entries")) {
 				var entry = value.getAsJsonObject();
-				var profile = read(entry);
-				profiles.add(profile);
+				var visual = CatalogEntities.Visual.read(entry);
+				var profile = read(entry, visual.definition());
+				if (profiles.putIfAbsent(profile.id(), profile) != null) {
+					throw new IllegalArgumentException("Duplicate abnormality: " + profile.id());
+				}
 				if (entry.get("kind").getAsString().equals("TOOL")) {
 					var tool = entry.getAsJsonObject("tool");
 					tool.add("research_stages", entry.get("research_stages"));
 					if (tool.has("effect")) tool.addProperty("effect", "lobecorp:" + tool.get("effect").getAsString().toLowerCase(Locale.ROOT));
 					tools.put(profile.id(), ToolProgram.CODEC.parse(JsonOps.INSTANCE, tool).getOrThrow());
 				} else {
-					programs.put(profile.id(), program(entry, profile));
+					programs.put(profile.id(), program(entry, profile, visual));
 				}
-				visuals.add(CatalogEntities.Visual.read(entry));
+				visuals.add(visual);
 			}
-			return new Catalog(List.copyOf(profiles), List.copyOf(visuals), Map.copyOf(programs), Map.copyOf(tools));
+			return new Catalog(List.copyOf(profiles.values()), List.copyOf(visuals), Map.copyOf(programs), Map.copyOf(tools));
 		} catch (IOException exception) {
 			throw new UncheckedIOException(exception);
 		}
 	}
 
-	private static WorkProgram program(JsonObject entry, Profile profile) {
+	private static WorkProgram program(JsonObject entry, Profile profile, CatalogEntities.Visual visual) {
 		var preferences = new HashMap<Identifier, Double>();
 		var chances = entry.getAsJsonObject("work").getAsJsonObject("preferences");
 		chances.entrySet().forEach(chance -> preferences.put(Identifier.fromNamespaceAndPath("lobecorp", chance.getKey()),
 				chance.getValue().getAsDouble()));
 		var stages = WorkProgram.Stage.CODEC.listOf().parse(JsonOps.INSTANCE, entry.get("research_stages")).getOrThrow();
 		var work = entry.getAsJsonObject("work");
-		work.add("escapable", entry.get("escapable"));
-		work.addProperty("rating", rating(entry));
+		work.addProperty("escapable", visual.escapable());
+		work.addProperty("rating", visual.rating());
 		var risk = WorkRisk.CODEC.parse(JsonOps.INSTANCE, work).getOrThrow();
 		return new WorkProgram(profile.boxes(), preferences, stages, 1, 1, true, risk);
 	}
 
-	private static Profile read(JsonObject entry) {
-		var species = Identifier.fromNamespaceAndPath("lobecorp", entry.get("id").getAsString());
+	private static Profile read(JsonObject entry, Identifier species) {
 		var equipment = entry.getAsJsonObject("equipment");
 		var gifts = equipment == null || !equipment.has("curios") ? List.<Identifier>of()
 				: Identifier.CODEC.listOf().parse(JsonOps.INSTANCE, equipment.get("curios")).getOrThrow();
