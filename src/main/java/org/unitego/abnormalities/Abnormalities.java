@@ -5,8 +5,11 @@ import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.resources.Identifier;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.common.NeoForge;
 import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent;
 import org.unitego.seedoflight.api.containment.GatherAbnormalitiesEvent.Profile;
@@ -36,9 +39,17 @@ public final class Abnormalities {
 	static int rating(JsonObject entry) {
 		return RATINGS.indexOf(entry.get("danger_level").getAsString()) + 1;
 	}
-	public Abnormalities(IEventBus bus) {
+
+	enum Placement { FREE, FIT }
+
+	private static final ModConfigSpec.Builder CLIENT = new ModConfigSpec.Builder();
+	static final ModConfigSpec.EnumValue<Placement> PLACEMENT = CLIENT.defineEnum("queenCalloutPlacement", Placement.FREE);
+
+	public Abnormalities(IEventBus bus, ModContainer container) {
 		var catalog = load();
 		if (!ModList.get().isLoaded("lobecorp")) {
+			container.registerConfig(ModConfig.Type.CLIENT, CLIENT.build());
+			bus.addListener(QueenLines::register);
 			CatalogEntities.init(bus, catalog.visuals());
 			NeoForge.EVENT_BUS.addListener((WorkIncidentEvent event) -> {
 				if (event.specimen() instanceof CatalogEntities.StandIn specimen) specimen.escaped(event.escaped());

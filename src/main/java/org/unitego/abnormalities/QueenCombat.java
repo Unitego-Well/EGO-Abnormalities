@@ -11,6 +11,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.Vec3;
+import org.unitego.abnormalities.QueenLines.Event;
 import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
 
 import java.util.ArrayList;
@@ -56,7 +57,7 @@ final class QueenCombat {
 	void transition() {
 		interrupt();
 		entryBurst = queen.phase() == 2;
-		lines.say(queen, entryBurst ? "phase_two_transition" : "phase_three_transition", true);
+		lines.say(queen, entryBurst ? Event.PHASE_TWO_TRANSITION : Event.PHASE_THREE_TRANSITION, true);
 	}
 
 	private long readyAt(QueenSkill skill) {
@@ -94,11 +95,11 @@ final class QueenCombat {
 		if (skill == QueenSkill.DASH || skill == QueenSkill.HATRED_CHARGE) flight.stop();
 		else if (queen.hovering()) queen.hover(Vec3.ZERO);
 		queen.triggerAnim("main", skill.animation);
-		if (skill == QueenSkill.MARK) lines.say(queen, "mark_villain", true);
-		else if (skill == QueenSkill.LASER) lines.say(queen, queen.phase() == 1 ? "phase_one_laser" : "phase_two_laser", true);
-		else if (queen.phase() == 3) lines.say(queen, "phase_three_whisper", false);
-		else if (queen.phase() == 2) lines.say(queen, skill == QueenSkill.SWEEP ? "phase_two_sweep_burst" : "phase_two_attack", false);
-		else lines.say(queen, "phase_one_spell", false);
+		if (skill == QueenSkill.MARK) lines.say(queen, Event.MARK_VILLAIN, true);
+		else if (skill == QueenSkill.LASER) lines.say(queen, queen.phase() == 1 ? Event.PHASE_ONE_LASER : Event.PHASE_TWO_LASER, true);
+		else if (queen.phase() == 3) lines.say(queen, Event.PHASE_THREE_WHISPER, false);
+		else if (queen.phase() == 2) lines.say(queen, skill == QueenSkill.SWEEP ? Event.PHASE_TWO_SWEEP_BURST : Event.PHASE_TWO_ATTACK, false);
+		else lines.say(queen, Event.PHASE_ONE_SPELL, false);
 		return true;
 	}
 
@@ -121,13 +122,13 @@ final class QueenCombat {
 			combatStart = now;
 			nextDecision = now + 6;
 			nextLine = now + 55;
-			if (queen.phase() == 1) lines.say(queen, "engage", true);
+			if (queen.phase() == 1) lines.say(queen, Event.ENGAGE, true);
 		}
 		if (now >= nextLine) {
 			lines.say(queen, switch (queen.phase()) {
-				case 1 -> "phase_one_monologue";
-				case 2 -> "phase_two_monologue";
-				default -> "phase_three_whisper";
+				case 1 -> Event.PHASE_ONE_MONOLOGUE;
+				case 2 -> Event.PHASE_TWO_MONOLOGUE;
+				default -> Event.PHASE_THREE_WHISPER;
 			}, false);
 			nextLine = now + (queen.phase() == 1 ? 55 : queen.phase() == 2 ? 38 : 45);
 		}
@@ -162,7 +163,7 @@ final class QueenCombat {
 			if (queen.phase() == 2 && ++burstCount == 3) {
 				burstCount = 0;
 				restUntil = now + 18;
-				lines.say(queen, "phase_two_breather", false);
+				lines.say(queen, Event.PHASE_TWO_BREATHER, false);
 			}
 			return;
 		}

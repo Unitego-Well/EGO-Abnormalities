@@ -27,6 +27,7 @@ dependencies {
     implementation("com.geckolib:geckolib-neoforge-26.1.2:$geckoVersion")
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
+    testImplementation("org.mockito:mockito-subclass:5.25.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
