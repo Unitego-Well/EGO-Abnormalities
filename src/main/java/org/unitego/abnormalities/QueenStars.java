@@ -51,7 +51,7 @@ final class QueenStars {
 		boolean second = queen.phase() == 2;
 		int count = spin ? (second ? 12 : 8) : (second ? 6 : 3);
 		for (int index = 0; index < count; index++) {
-			var aim = spin ? Vec3.directionFromRotation(0, 360F * index / count)
+			var aim = spin ? direction.yRot((float) (Math.TAU * index / count))
 					: direction.yRot((float) Math.toRadians(-45 + 90.0 * index / (count - 1)));
 			var origin = queen.position().add(0, 1.2, 0).add(aim.scale(0.8));
 			level.addFreshEntity(create(level, queen, spin ? HOMING.get() : NORMAL.get(),

@@ -1,6 +1,7 @@
 package org.unitego.abnormalities;
 
 import com.mojang.serialization.Codec;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -17,6 +18,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
@@ -24,8 +26,11 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.neoforged.neoforge.event.EventHooks;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.UUID;
 
@@ -80,6 +85,9 @@ final class MagicStarProjectile extends ThrowableItemProjectile {
 	private int splitsRemaining;
 	@Nullable
 	private UUID excludedTarget;
+	// 原版 Owner 可在实体移除后按 UUID 重新解析。飞行中的星只认本次发射的实例。
+	@Nullable
+	private AnimatedSpecimen sourceQueen;
 
 	public MagicStarProjectile(EntityType<? extends MagicStarProjectile> type, Level level) {
 		super(type, level);
@@ -111,6 +119,7 @@ final class MagicStarProjectile extends ThrowableItemProjectile {
 	}
 
 	public void configure(AnimatedSpecimen queen, StarSize size, StarVariant variant, Vec3 position, Vec3 direction) {
+		sourceQueen = queen;
 		setOwner(queen);
 		setStarSize(size);
 		setVariant(variant);
@@ -200,6 +209,7 @@ final class MagicStarProjectile extends ThrowableItemProjectile {
 	@Override
 	protected void readAdditionalSaveData(ValueInput input) {
 		super.readAdditionalSaveData(input);
+		sourceQueen = null;
 		setStarSize(StarSize.byId(input.getIntOr("StarSize", StarSize.TINY.wireId())));
 		setVariant(StarVariant.byId(input.getIntOr("StarVariant", StarVariant.A.wireId())));
 		tickCount = Math.clamp(input.getIntOr("StarAge", 0), 0, 1200);
@@ -223,92 +233,162 @@ final class MagicStarProjectile extends ThrowableItemProjectile {
 
 	@Override
 	public void tick() {
-		if (!level().isClientSide() && (!(getOwner() instanceof AnimatedSpecimen queen) || !queen.starsActive()
-				|| queen.level() != level()
-				|| tickCount >= (stationaryLifetimeTicks > 0 ? stationaryLifetimeTicks : flightLifetimeTicks))) {
+		if (isRemoved()) return;
+		if (!(level() instanceof ServerLevel level)) {
+			setDeltaMovement(getDeltaMovement().normalize().scale(SPEED));
+			super.tick();
+			return;
+		}
+
+		int lifetime = stationaryLifetimeTicks > 0 ? stationaryLifetimeTicks : flightLifetimeTicks;
+		var queen = activeQueen(level);
+		if (queen == null || tickCount > lifetime || !level.isLoaded(blockPosition())) {
 			discard();
 			return;
 		}
 
-		if (stationaryLifetimeTicks > 0 && level() instanceof ServerLevel level) {
+		// 投掷物的 tick 会先施加阻力并再次判定碰撞。星体只推进一次恒速扫掠。
+		baseTick();
+		if (isRemoved()) return;
+		double radius = Math.max(0.25, starSize.width() * 0.55);
+		if (stationaryLifetimeTicks > 0) {
 			setDeltaMovement(Vec3.ZERO);
-			LivingEntity contact = level.getEntitiesOfClass(LivingEntity.class, getBoundingBox(), this::canHitEntity)
-					.stream().min(Comparator.comparingDouble(this::distanceToSqr)).orElse(null);
+			var box = AABB.ofSize(position(), radius * 2, radius * 2, radius * 2);
+			var contact = level.getEntitiesOfClass(LivingEntity.class, box, target -> canHit(queen, target))
+					.stream().min(Comparator.comparingDouble(target -> target.distanceToSqr(position()))).orElse(null);
 			if (contact != null) {
-				onHit(new EntityHitResult(contact));
-				return;
+				onHit(new EntityHitResult(contact, contact.getBoundingBox().getCenter()));
 			}
+		} else {
+			fly(level, queen, radius);
 		}
+		// ServerLevel 在调用 tick 前已递增年龄，最后一刻仍有一次接触机会。
+		if (!isRemoved() && tickCount == lifetime) discard();
+	}
 
-		Vec3 direction = getDeltaMovement().normalize();
-		if (!level().isClientSide() && getType() == QueenStars.HOMING.get()
-				&& getOwner() instanceof AnimatedSpecimen queen) {
-			LivingEntity target = nearestTarget(queen);
+	@Nullable
+	private AnimatedSpecimen activeQueen(ServerLevel level) {
+		if (!(getOwner() instanceof AnimatedSpecimen queen) || (sourceQueen != null && sourceQueen != queen)
+				|| queen.level() != level || queen.isRemoved() || level.getEntity(queen.getUUID()) != queen
+				|| !queen.starsActive()) {
+			return null;
+		}
+		sourceQueen = queen;
+		return queen;
+	}
+
+	private boolean canHit(AnimatedSpecimen queen, LivingEntity target) {
+		return !target.getUUID().equals(excludedTarget) && target.isAlive() && queen.starTarget(target)
+				&& level().getEntity(target.getUUID()) == target;
+	}
+
+	private Vec3 flightDirection() {
+		var movement = getDeltaMovement();
+		return movement.lengthSqr() > 1.0E-6 ? movement.normalize() : new Vec3(0, 0, 1);
+	}
+
+	private void fly(ServerLevel level, AnimatedSpecimen queen, double radius) {
+		Vec3 start = position();
+		Vec3 direction = flightDirection();
+		if (getType() == QueenStars.HOMING.get()) {
+			var target = nearestTarget(level, queen, start);
 			if (target != null) {
-				Vec3 desired = target.getBoundingBox().getCenter().subtract(position()).normalize();
-				direction = turnTowards(direction, desired);
+				direction = turnTowards(direction, target.getBoundingBox().getCenter().subtract(start).normalize());
 			}
 		}
 		setDeltaMovement(direction.scale(SPEED));
-		super.tick();
+		updateRotation();
+		Vec3 destination = start.add(getDeltaMovement());
+		if (!level.isLoaded(BlockPos.containing(destination))) {
+			discard();
+			return;
+		}
+		var block = level.clip(new ClipContext(start, destination,
+				ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
+		boolean blocked = block.getType() != HitResult.Type.MISS;
+		Vec3 end = blocked ? block.getLocation() : destination;
+		var sweep = new AABB(start, end).inflate(radius);
+		var candidates = new ArrayList<>(level.getEntitiesOfClass(LivingEntity.class, sweep,
+				target -> canHit(queen, target)));
+		candidates.sort(Comparator.comparingDouble(target -> target.getBoundingBox().distanceToSqr(start)));
+		for (var target : candidates) {
+			var expanded = target.getBoundingBox().inflate(radius);
+			Vec3 point = expanded.contains(start) ? start : expanded.clip(start, end).orElse(null);
+			if (point == null) continue;
+			var hit = new EntityHitResult(target, point);
+			if (EventHooks.onProjectileImpact(this, hit)) continue;
+			onHit(hit);
+			return;
+		}
+		if (blocked && !EventHooks.onProjectileImpact(this, block)) {
+			onHit(block);
+		} else if (!isRemoved()) {
+			setPos(destination);
+		}
 	}
 
 	@Override
 	protected boolean canHitEntity(Entity entity) {
-		return super.canHitEntity(entity) && entity instanceof LivingEntity target && target.isAlive()
-				&& !entity.getUUID().equals(excludedTarget)
-				&& getOwner() instanceof AnimatedSpecimen queen && queen.starTarget(target);
+		return level() instanceof ServerLevel && entity instanceof LivingEntity target
+				&& getOwner() instanceof AnimatedSpecimen queen && canHit(queen, target);
 	}
 
 	@Override
 	protected void onHit(HitResult hitResult) {
-		if (!(level() instanceof ServerLevel level) || !(getOwner() instanceof AnimatedSpecimen queen)) {
+		if (isRemoved() || !(level() instanceof ServerLevel level)) return;
+		var queen = activeQueen(level);
+		if (queen == null || (hitResult instanceof EntityHitResult hit && !canHitEntity(hit.getEntity()))) {
+			discard();
 			return;
 		}
 
+		Vec3 point = hitResult.getLocation();
+		setPos(point);
+		boolean burst = getType() == QueenStars.BURST.get();
+		if (!burst && hitResult.getType() == HitResult.Type.BLOCK) {
+			discard();
+			return;
+		}
 		float damage = (float) (queen.getAttributeValue(Attributes.ATTACK_DAMAGE)
 				* (damageMultiplier == null ? BASE_DAMAGE_RATIO * starSize.scale() : damageMultiplier));
 		var damageSource = new DamageSource(level.registryAccess()
 				.lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(DAMAGE_TYPE), this, queen);
-		if (getType() == QueenStars.BURST.get()) {
+		if (burst) {
 			double radius = burstRadius == null ? BASE_BURST_RADIUS * starSize.scale() : burstRadius;
-			AABB bounds = AABB.ofSize(position(), radius * 2.0, radius * 2.0, radius * 2.0);
-			for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, bounds,
-					candidate -> candidate.isAlive() && queen.starTarget(candidate))) {
-				if (target.getBoundingBox().distanceToSqr(position()) <= radius * radius) {
-					target.hurtServer(level, damageSource, damage);
-				}
+			AABB bounds = AABB.ofSize(point, radius * 2, radius * 2, radius * 2);
+			for (var target : level.getEntitiesOfClass(LivingEntity.class, bounds,
+					candidate -> candidate.getBoundingBox().distanceToSqr(point) <= radius * radius)) {
+				if (isRemoved() || activeQueen(level) != queen) break;
+				if (canHit(queen, target)) target.hurtServer(level, damageSource, damage);
 			}
-		} else if (hitResult instanceof EntityHitResult entityHit
-				&& entityHit.getEntity() instanceof LivingEntity target) {
+		} else if (hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof LivingEntity target) {
 			target.hurtServer(level, damageSource, damage);
-			if (splitsRemaining > 0) {
-				split(level, queen, target);
+			if (splitsRemaining > 0 && !isRemoved() && activeQueen(level) == queen) {
+				split(level, queen, target, point);
 			}
 		}
-
-		discard();
+		if (!isRemoved()) discard();
 	}
 
 	@Nullable
-	private LivingEntity nearestTarget(AnimatedSpecimen queen) {
-		return level().getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(HOMING_RANGE),
-						candidate -> candidate.isAlive() && queen.starTarget(candidate)
-								&& !candidate.getUUID().equals(excludedTarget)
-								&& candidate.distanceToSqr(this) <= HOMING_RANGE * HOMING_RANGE)
-				.stream().min(Comparator.comparingDouble(this::distanceToSqr)).orElse(null);
+	private LivingEntity nearestTarget(ServerLevel level, AnimatedSpecimen queen, Vec3 origin) {
+		double diameter = HOMING_RANGE * 2;
+		var bounds = AABB.ofSize(origin, diameter, diameter, diameter);
+		return level.getEntitiesOfClass(LivingEntity.class, bounds, target -> canHit(queen, target)
+						&& target.distanceToSqr(origin) <= HOMING_RANGE * HOMING_RANGE)
+				.stream().min(Comparator.comparingDouble(target -> target.distanceToSqr(origin))).orElse(null);
 	}
 
-	private void split(ServerLevel level, AnimatedSpecimen queen, LivingEntity hitTarget) {
+	private void split(ServerLevel level, AnimatedSpecimen queen, LivingEntity hitTarget, Vec3 point) {
+		// 父星按本代排除项定初始方向，子星从下一刻起只排除这次命中的目标。
+		var nearest = nearestTarget(level, queen, point);
+		Vec3 base = nearest == null ? flightDirection() : nearest.getBoundingBox().getCenter().subtract(point).normalize();
 		for (int index = 0; index < SPLIT_STAR_COUNT; index++) {
+			if (isRemoved() || activeQueen(level) != queen) return;
+			Vec3 direction = base.yRot(index == 0 ? -SPLIT_ANGLE : SPLIT_ANGLE);
 			var child = new MagicStarProjectile(QueenStars.HOMING.get(), level);
+			child.configure(queen, starSize, variant(), point.add(direction.scale(starSize.width())), direction);
 			child.setRefraction(splitsRemaining - 1, hitTarget.getUUID());
-			child.setPos(position());
-			LivingEntity nearest = child.nearestTarget(queen);
-			Vec3 direction = nearest == null ? getDeltaMovement().normalize()
-					: nearest.getBoundingBox().getCenter().subtract(position()).normalize();
-			direction = direction.yRot(index == 0 ? -SPLIT_ANGLE : SPLIT_ANGLE);
-			child.configure(queen, starSize, variant(), position().add(direction.scale(starSize.width())), direction);
 			level.addFreshEntity(child);
 		}
 	}
