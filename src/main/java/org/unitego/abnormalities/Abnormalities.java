@@ -50,6 +50,7 @@ public final class Abnormalities {
 		if (!ModList.get().isLoaded("lobecorp")) {
 			container.registerConfig(ModConfig.Type.CLIENT, CLIENT.build());
 			bus.addListener(QueenLines::register);
+			QueenMobEffects.init(bus);
 			CatalogEntities.init(bus, catalog.visuals());
 			NeoForge.EVENT_BUS.addListener((WorkIncidentEvent event) -> {
 				if (event.specimen() instanceof CatalogEntities.StandIn specimen) specimen.escaped(event.escaped());

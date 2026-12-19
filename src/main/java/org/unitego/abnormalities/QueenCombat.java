@@ -5,6 +5,7 @@ import net.minecraft.core.UUIDUtil;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.storage.ValueInput;
@@ -36,8 +37,8 @@ final class QueenCombat {
 	private long nextLine;
 	private boolean entryBurst;
 	private int burstCount;
-	private final Set<UUID> marked = new LinkedHashSet<>();
-	private long markUntil;
+	private final Set<UUID> pendingMarks = new LinkedHashSet<>();
+	private long legacyMarkUntil;
 
 	QueenCombat(AnimatedSpecimen queen) {
 		this.queen = queen;
@@ -127,7 +128,7 @@ final class QueenCombat {
 			return false;
 		}
 
-		var cast = new QueenCast(new QueenEffects(level, queen, this), skill, now,
+		var cast = new QueenCast(new QueenEffects(level, queen), skill, now,
 				skill == QueenSkill.ATTACK && (active != null || continueAttackUntil > now));
 		if (!cast.prepare(target)) {
 			return false;
@@ -159,11 +160,12 @@ final class QueenCombat {
 	}
 
 	void tick(ServerLevel level) {
+		long now = level.getGameTime();
+		if (!pendingMarks.isEmpty()) restoreMarks(level, now);
 		if (!queen.isAlive() || queen.isNoAi() || ResourceBreaks.preventsCombat(queen) || queen.getPersistentData().contains("containment:core")) {
 			if (active != null || combatStart >= 0 || continueAttackUntil > 0) interrupt();
 			return;
 		}
-		long now = level.getGameTime();
 		if (continueAttackUntil > 0 && now >= continueAttackUntil) {
 			endAttackSequence();
 		}
@@ -223,16 +225,22 @@ final class QueenCombat {
 		};
 	}
 
-	void mark(List<LivingEntity> targets, long now) {
-		marked.clear();
-		for (var target : targets) {
-			marked.add(target.getUUID());
+	// 旧独立档把到期刻存在女皇身上。目标可能稍后入场，交给效果系统后即使被驱散也不再补发。
+	private void restoreMarks(ServerLevel level, long now) {
+		if (now >= legacyMarkUntil) {
+			pendingMarks.clear();
+			return;
 		}
-		markUntil = now + 1200;
-	}
-
-	boolean marked(LivingEntity target, long now) {
-		return now < markUntil && marked.contains(target.getUUID());
+		int remaining = Math.clamp(legacyMarkUntil - now, 1, QueenMobEffects.MARK_TICKS);
+		var targets = pendingMarks.iterator();
+		while (targets.hasNext()) {
+			if (level.getEntity(targets.next()) instanceof LivingEntity target) {
+				targets.remove();
+				if (target.isAlive() && !target.hasEffect(QueenMobEffects.HATRED_MARK)) {
+					target.addEffect(new MobEffectInstance(QueenMobEffects.HATRED_MARK, remaining));
+				}
+			}
+		}
 	}
 
 	private void offensiveCast(long now) {
@@ -246,10 +254,11 @@ final class QueenCombat {
 	private void choose(ServerLevel level, LivingEntity target, long now) {
 		int phase = queen.phase();
 		double distance = queen.distanceTo(target);
-		boolean markedTarget = marked(target, now);
+		boolean markedTarget = target.hasEffect(QueenMobEffects.HATRED_MARK);
 		if (phase != 3) {
 			if (start(QueenSkill.PURIFICATION, target)) return;
-			if ((phase == 1 || queen.getHealth() <= queen.getMaxHealth() * 0.6) && start(QueenSkill.DAMAGE_REDUCTION, target)) return;
+			if (!queen.hasEffect(QueenMobEffects.QUEEN_DAMAGE_REDUCTION) && (phase == 1 || queen.getHealth() <= queen.getMaxHealth() * 0.6F)
+					&& start(QueenSkill.DAMAGE_REDUCTION, target)) return;
 			if (!markedTarget && start(QueenSkill.MARK, target)) return;
 			if (distance >= 24 && start(QueenSkill.TELEPORT, target)) return;
 			if (now - combatStart >= (phase == 1 ? 240 : 80) && (phase == 2 || markedTarget || queen.getRandom().nextFloat() < 0.25F)
@@ -282,11 +291,13 @@ final class QueenCombat {
 
 	void save(ValueOutput output) {
 		output.putBoolean("QueenEntry", entryBurst);
-		output.storeNullable("QueenMarked", UUIDUtil.CODEC, marked.stream().findFirst().orElse(null));
-		if (marked.size() > 1) {
-			output.store("QueenMarkTargets", UUIDUtil.CODEC.listOf(), List.copyOf(marked));
+		if (!pendingMarks.isEmpty() && legacyMarkUntil > queen.level().getGameTime()) {
+			output.store("QueenMarked", UUIDUtil.CODEC, pendingMarks.iterator().next());
+			if (pendingMarks.size() > 1) {
+				output.store("QueenMarkTargets", UUIDUtil.CODEC.listOf(), List.copyOf(pendingMarks));
+			}
+			output.putLong("QueenMarkUntil", legacyMarkUntil);
 		}
-		output.putLong("QueenMarkUntil", markUntil);
 	}
 
 	void load(ValueInput input) {
@@ -301,9 +312,11 @@ final class QueenCombat {
 			}
 		}
 		entryBurst = queen.phase() == 2 && input.getBooleanOr("QueenEntry", false);
-		marked.clear();
-		input.read("QueenMarked", UUIDUtil.CODEC).ifPresent(marked::add);
-		input.read("QueenMarkTargets", UUIDUtil.CODEC.listOf()).ifPresent(marked::addAll);
-		markUntil = input.getLongOr("QueenMarkUntil", 0);
+		pendingMarks.clear();
+		legacyMarkUntil = input.getLongOr("QueenMarkUntil", 0);
+		if (legacyMarkUntil > now) {
+			input.read("QueenMarked", UUIDUtil.CODEC).ifPresent(pendingMarks::add);
+			input.read("QueenMarkTargets", UUIDUtil.CODEC.listOf()).ifPresent(pendingMarks::addAll);
+		}
 	}
 }

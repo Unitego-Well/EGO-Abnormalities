@@ -49,12 +49,10 @@ final class QueenEffects {
 	private static final double WAVE_STEP = (10.0 - 1.0) / (WAVE_DURATION - 1) * 2;
 	final ServerLevel level;
 	final AnimatedSpecimen queen;
-	private final QueenCombat combat;
 
-	QueenEffects(ServerLevel level, AnimatedSpecimen queen, QueenCombat combat) {
+	QueenEffects(ServerLevel level, AnimatedSpecimen queen) {
 		this.level = level;
 		this.queen = queen;
-		this.combat = combat;
 	}
 
 	static boolean valid(AnimatedSpecimen queen, LivingEntity target, ServerLevel level) {
@@ -96,9 +94,6 @@ final class QueenEffects {
 	}
 
 	boolean damage(LivingEntity target, double amount) {
-		if (combat.marked(target, level.getGameTime())) {
-			amount *= 1.5;
-		}
 		var source = new DamageSource(level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(DAMAGE_TYPE), queen, queen);
 		return target.hurtServer(level, source, (float) amount);
 	}
@@ -115,13 +110,12 @@ final class QueenEffects {
 
 	void activate(QueenSkill skill, LivingEntity target) {
 		switch (skill) {
-			case DAMAGE_REDUCTION -> queen.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 100, 1));
+			case DAMAGE_REDUCTION -> queen.addEffect(new MobEffectInstance(
+					QueenMobEffects.QUEEN_DAMAGE_REDUCTION, QueenMobEffects.REDUCTION_TICKS));
 			case PURIFICATION -> purify();
 			case MARK -> {
-				var selected = targets(target, skill.range);
-				if (!selected.isEmpty()) {
-					combat.mark(selected, level.getGameTime());
-					selected.forEach(entity -> entity.addEffect(new MobEffectInstance(MobEffects.GLOWING, 1200)));
+				for (var selected : targets(target, skill.range)) {
+					selected.addEffect(new MobEffectInstance(QueenMobEffects.HATRED_MARK, QueenMobEffects.MARK_TICKS));
 				}
 			}
 			case SLOWNESS -> {
@@ -174,6 +168,9 @@ final class QueenEffects {
 			var attribute = queen.getAttribute(holder);
 			if (attribute != null) {
 				for (var modifier : List.copyOf(attribute.getModifiers())) {
+					// 移除事件可以取消，仍在生效的标记继续由效果系统管理。
+					if (holder.equals(CombatAttributes.DAMAGE_TAKEN) && modifier.id().equals(QueenMobEffects.MARK_MODIFIER)
+							&& queen.hasEffect(QueenMobEffects.HATRED_MARK)) continue;
 					if (harmful(holder.value(), modifier)) {
 						attribute.removeModifier(modifier);
 					}
