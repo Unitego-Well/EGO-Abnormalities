@@ -72,6 +72,10 @@ enum QueenSkill {
 		return (range == 0 || distance <= range) && (this != LASER || distance >= 7) && (this != HATRED_CHARGE || distance >= 4.5);
 	}
 
+	boolean continuousBeam() {
+		return this == LASER || this == CATACLYSM_BEAM;
+	}
+
 	int weight(int phase, double distance, int nearby, boolean marked) {
 		if (!supports(phase) || !reaches(distance)) return 0;
 		return switch (this) {
