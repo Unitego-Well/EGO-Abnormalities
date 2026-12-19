@@ -12,12 +12,11 @@ import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.Vec3;
 import org.unitego.abnormalities.QueenLines.Event;
+import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
 
 import java.util.ArrayList;
-import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -27,7 +26,6 @@ final class QueenCombat {
 	private final AnimatedSpecimen queen;
 	private final QueenFlight flight;
 	private final QueenLines lines = new QueenLines();
-	private final EnumMap<QueenSkill, Long> cooldowns = new EnumMap<>(QueenSkill.class);
 	private final int[] weights = new int[QueenSkill.ALL.size()];
 	private QueenSkill active;
 	private UUID victim;
@@ -61,8 +59,9 @@ final class QueenCombat {
 		lines.say(queen, entryBurst ? Event.PHASE_TWO_TRANSITION : Event.PHASE_THREE_TRANSITION, true);
 	}
 
-	private long readyAt(QueenSkill skill) {
-		return Math.max(cooldowns.getOrDefault(skill, 0L), active == null ? 0 : started + active.length);
+	private long remaining(QueenSkill skill, long now) {
+		long action = active == null ? 0 : Math.max(1, started + active.length - now);
+		return Math.max(EntitySkillCooldownClock.remaining(queen, skill.id), action);
 	}
 
 	List<Offer> offers() {
@@ -70,7 +69,7 @@ final class QueenCombat {
 		var offers = new ArrayList<Offer>();
 		for (var skill : QueenSkill.ALL) {
 			if (skill.supports(queen.phase())) offers.add(new Offer(skill.id, skill.range > 0,
-					Math.clamp(readyAt(skill) - now, 0, Integer.MAX_VALUE)));
+					Math.clamp(remaining(skill, now), 0, Integer.MAX_VALUE)));
 		}
 		return offers;
 	}
@@ -86,12 +85,12 @@ final class QueenCombat {
 		if (!(queen.level() instanceof ServerLevel level) || !queen.isAlive() || queen.isNoAi() || active != null
 				|| ResourceBreaks.preventsCombat(queen) || !skill.supports(queen.phase()) || queen.getPersistentData().contains("containment:core")) return false;
 		long now = level.getGameTime();
-		if (readyAt(skill) > now || skill.range > 0 && (target == null || !QueenEffects.valid(queen, target, level)
+		if (remaining(skill, now) > 0 || skill.range > 0 && (target == null || !QueenEffects.valid(queen, target, level)
 				|| !skill.reaches(queen.distanceTo(target)) || !queen.hasLineOfSight(target))) return false;
 		active = skill;
 		victim = skill.range == 0 ? null : target.getUUID();
 		started = now;
-		cooldowns.put(skill, now + skill.cooldown);
+		EntitySkillCooldownClock.set(queen, skill.id, skill.cooldown);
 		queen.getNavigation().stop();
 		if (skill == QueenSkill.DASH || skill == QueenSkill.HATRED_CHARGE) flight.stop();
 		else if (queen.hovering()) queen.hover(Vec3.ZERO);
@@ -194,7 +193,7 @@ final class QueenCombat {
 		int nearby = QueenEffects.near(level, queen, queen.position(), 10).size();
 		int total = 0;
 		for (var skill : QueenSkill.ALL) {
-			int weight = readyAt(skill) > now ? 0 : skill.weight(phase, distance, nearby, markedTarget);
+			int weight = remaining(skill, now) > 0 ? 0 : skill.weight(phase, distance, nearby, markedTarget);
 			weights[skill.ordinal()] = weight;
 			total += weight;
 		}
@@ -207,9 +206,6 @@ final class QueenCombat {
 	}
 
 	void save(ValueOutput output) {
-		var ready = new HashMap<Identifier, Long>();
-		cooldowns.forEach((skill, tick) -> { if (tick > queen.level().getGameTime()) ready.put(skill.id, tick); });
-		output.store("QueenCooldowns", COOLDOWNS, ready);
 		output.putBoolean("QueenEntry", entryBurst);
 		output.storeNullable("QueenMarked", UUIDUtil.CODEC, marked);
 		output.putLong("QueenMarkUntil", markUntil);
@@ -217,9 +213,15 @@ final class QueenCombat {
 
 	void load(ValueInput input) {
 		interrupt();
-		cooldowns.clear();
-		var ready = input.read("QueenCooldowns", COOLDOWNS).orElse(Map.of());
-		for (var skill : QueenSkill.ALL) if (ready.containsKey(skill.id)) cooldowns.put(skill, ready.get(skill.id));
+		// Early standalone saves stored world deadlines. Convert only known skills lacking a remaining-tick entry.
+		var legacy = input.read("QueenCooldowns", COOLDOWNS).orElse(Map.of());
+		long now = queen.level().getGameTime();
+		for (var skill : QueenSkill.ALL) {
+			long deadline = legacy.getOrDefault(skill.id, 0L);
+			if (deadline > now && EntitySkillCooldownClock.remaining(queen, skill.id) == 0) {
+				EntitySkillCooldownClock.set(queen, skill.id, deadline - now);
+			}
+		}
 		entryBurst = queen.phase() == 2 && input.getBooleanOr("QueenEntry", false);
 		marked = input.read("QueenMarked", UUIDUtil.CODEC).orElse(null);
 		markUntil = input.getLongOr("QueenMarkUntil", 0);

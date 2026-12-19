@@ -3,6 +3,12 @@ package org.unitego.abnormalities;
 import com.google.gson.JsonParser;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.storage.ValueInput;
+import org.mockito.MockMakers;
+import org.unitego.seedoflight.api.combat.CombatAttachments;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
@@ -20,8 +26,30 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class CatalogEntitiesTest {
+	@Test void queenConvertsLegacyDeadlinesAndPreservesExistingCooldowns() {
+		var queen = mock(AnimatedSpecimen.class, withSettings().mockMaker(MockMakers.INLINE));
+		var level = mock(ServerLevel.class, withSettings().mockMaker(MockMakers.INLINE));
+		when(queen.level()).thenReturn(level);
+		when(queen.phase()).thenReturn(1);
+		when(level.getGameTime()).thenReturn(100L);
+		var laser = QueenSkill.LASER.id;
+		var sweep = QueenSkill.SWEEP.id;
+		var values = new AtomicReference<>(Map.of(laser, 12L));
+		when(queen.getExistingDataOrNull(CombatAttachments.SKILL_COOLDOWNS)).thenAnswer(call -> values.get());
+		doAnswer(call -> values.getAndSet(call.getArgument(1))).when(queen).setData(eq(CombatAttachments.SKILL_COOLDOWNS), anyMap());
+		var input = mock(ValueInput.class);
+		doReturn(Optional.of(Map.of(laser, 150L, sweep, 130L, QueenSkill.SPIN.id, 90L)))
+				.when(input).read(eq("QueenCooldowns"), any());
+		var combat = new QueenCombat(queen);
+		combat.load(input);
+		assertEquals(Map.of(laser, 12L, sweep, 30L), values.get());
+		when(level.getGameTime()).thenReturn(8000L);
+		assertEquals(30, combat.offers().stream().filter(offer -> offer.id().equals(sweep)).findFirst().orElseThrow().remainingTicks());
+	}
+
 	@Test void magicStarRegistrationsAndTurnLimitAreIndependentOfContainment() {
 		assertEquals(3, QueenStars.ALL.size());
 		for (var type : QueenStars.ALL) assertSame(type.get(), BuiltInRegistries.ENTITY_TYPE.getValue(type.getId()));

@@ -62,7 +62,7 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills
 	static AttributeSupplier attributes(Signature signature) {
 		var builder = createMobAttributes();
 		if (signature == Signature.QUEEN) {
-			builder.add(Attributes.MAX_HEALTH, 500).add(Attributes.ATTACK_DAMAGE, 8).add(Attributes.MOVEMENT_SPEED, 0.22)
+			builder.add(CombatAttributes.SKILL_COOLDOWN_SPEED).add(Attributes.MAX_HEALTH, 500).add(Attributes.ATTACK_DAMAGE, 8).add(Attributes.MOVEMENT_SPEED, 0.22)
 					.add(Attributes.FOLLOW_RANGE, 40).add(Attributes.FLYING_SPEED, 0.6).add(Attributes.KNOCKBACK_RESISTANCE, 1);
 		} else {
 			builder.add(Attributes.ATTACK_DAMAGE, 3).add(CombatAttributes.EROSION, 1).add(CombatAttributes.SOUL, 1);
