@@ -30,6 +30,7 @@ import net.minecraft.world.phys.Vec3;
 import org.unitego.abnormalities.CatalogEntities.Signature;
 import org.unitego.abnormalities.CatalogEntities.StandIn;
 import org.unitego.abnormalities.CatalogEntities.Visual;
+import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 
@@ -76,7 +77,7 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills
 	}
 	int phase() { return getEntityData().get(PHASE); }
 	boolean hovering() { return getEntityData().get(HOVERING); }
-	boolean starsActive() { return combat != null && isAlive() && !isNoAi() && !getPersistentData().contains("containment:core"); }
+	boolean starsActive() { return combat != null && isAlive() && !isNoAi() && !ResourceBreaks.preventsCombat(this) && !getPersistentData().contains("containment:core"); }
 	boolean starTarget(LivingEntity target) {
 		return starsActive() && level() instanceof ServerLevel level && (!(target instanceof Player) || hostile())
 				&& QueenEffects.valid(this, target, level);

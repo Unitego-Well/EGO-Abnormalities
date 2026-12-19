@@ -12,6 +12,7 @@ import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.Vec3;
 import org.unitego.abnormalities.QueenLines.Event;
+import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
 
 import java.util.ArrayList;
@@ -83,7 +84,7 @@ final class QueenCombat {
 
 	boolean start(QueenSkill skill, LivingEntity target) {
 		if (!(queen.level() instanceof ServerLevel level) || !queen.isAlive() || queen.isNoAi() || active != null
-				|| !skill.supports(queen.phase()) || queen.getPersistentData().contains("containment:core")) return false;
+				|| ResourceBreaks.preventsCombat(queen) || !skill.supports(queen.phase()) || queen.getPersistentData().contains("containment:core")) return false;
 		long now = level.getGameTime();
 		if (readyAt(skill) > now || skill.range > 0 && (target == null || !QueenEffects.valid(queen, target, level)
 				|| !skill.reaches(queen.distanceTo(target)) || !queen.hasLineOfSight(target))) return false;
@@ -104,7 +105,7 @@ final class QueenCombat {
 	}
 
 	void tick(ServerLevel level) {
-		if (!queen.isAlive() || queen.isNoAi() || queen.getPersistentData().contains("containment:core")) {
+		if (!queen.isAlive() || queen.isNoAi() || ResourceBreaks.preventsCombat(queen) || queen.getPersistentData().contains("containment:core")) {
 			if (active != null || combatStart >= 0) interrupt();
 			return;
 		}
