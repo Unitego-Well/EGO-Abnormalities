@@ -47,7 +47,7 @@ final class QueenCast {
 		}
 		switch (skill) {
 			case PILLAR_OF_LIGHT -> pillarTargets = effects.targets(target, skill.range).stream().map(LivingEntity::getUUID).toList();
-			case LASER, STAR_BEAM, CATACLYSM_BEAM, HELIX_BEAM -> beams = new QueenBeams(effects, skill);
+			case LASER, STAR_BEAM, CATACLYSM_BEAM, HELIX_BEAM -> beams = new QueenBeams(effects, skill, target);
 			case BLINK, DASH, HATRED_CHARGE, MONSTER_BITE -> {
 				var horizontal = target == null ? Vec3.ZERO : target.position().subtract(queen.position()).multiply(1, 0, 1);
 				var direction = horizontal.lengthSqr() == 0 ? Vec3.directionFromRotation(0, queen.getYRot()) : horizontal.normalize();
@@ -122,13 +122,13 @@ final class QueenCast {
 			return true;
 		}
 
-		var target = victim == null ? null : resolve(victim);
-		if (target == null && victim != null && movement == null && beams == null) {
-			return false;
-		}
 		if (beams != null) {
-			beams.advance(target, (int) offset);
+			beams.advance((int) offset);
 			return true;
+		}
+		var target = victim == null ? null : resolve(victim);
+		if (target == null && victim != null && movement == null) {
+			return false;
 		}
 		if (target != null) {
 			queen.getLookControl().setLookAt(target, 45, 45);
@@ -183,6 +183,7 @@ final class QueenCast {
 	}
 
 	void stop() {
+		if (beams != null) beams.stop();
 		if (movement != null && skill != QueenSkill.TELEPORT) {
 			queen.setDeltaMovement(Vec3.ZERO);
 		}

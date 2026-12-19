@@ -91,6 +91,9 @@ class QueenCombatTest {
 		when(queen.position()).thenReturn(Vec3.ZERO);
 		when(queen.getBoundingBox()).thenReturn(new AABB(-0.5, 0, -0.5, 0.5, 2, 0.5));
 		when(queen.getLookAngle()).thenReturn(new Vec3(0, 0, 1));
+		when(queen.getHeadRotSpeed()).thenReturn(10);
+		when(queen.getMaxHeadYRot()).thenReturn(75);
+		when(queen.getMaxHeadXRot()).thenReturn(40);
 		when(queen.getEyePosition()).thenReturn(new Vec3(0, 1.6, 0));
 		when(queen.getEyeHeight()).thenReturn(1.6F);
 		when(queen.getScale()).thenReturn(1F);
@@ -137,6 +140,8 @@ class QueenCombatTest {
 		when(level.getEntity(id)).thenReturn(mob);
 		when(mob.level()).thenReturn(level);
 		when(mob.isAlive()).thenReturn(true);
+		when(mob.isAttackable()).thenReturn(true);
+		when(mob.attackable()).thenReturn(true);
 		when(mob.getDeltaMovement()).thenReturn(Vec3.ZERO);
 		when(mob.hurtServer(eq(level), any(DamageSource.class), anyFloat())).thenReturn(true);
 		move(mob, new Vec3(x, 0, z));
@@ -146,6 +151,7 @@ class QueenCombatTest {
 
 	private void move(Mob mob, Vec3 position) {
 		when(mob.position()).thenReturn(position);
+		when(mob.getY()).thenReturn(position.y);
 		when(mob.getBoundingBox()).thenReturn(new AABB(-0.25, 0, -0.25, 0.25, 2, 0.25).move(position));
 		when(queen.distanceTo(mob)).thenReturn((float) position.length());
 		when(queen.distanceToSqr(mob)).thenReturn(position.lengthSqr());
@@ -403,6 +409,146 @@ class QueenCombatTest {
 		assertEquals(0, remaining(ATTACK));
 		tick(45);
 		assertEquals(20, remaining(ATTACK));
+	}
+
+	@Test
+	void laserStartsItsClockOnlyOnceTheBodyAndHeadFaceTheSelectedTarget() {
+		move(target, new Vec3(10, 0, 0));
+		assertTrue(combat.command(LASER.id, target));
+		verify(queen).setYRot(-8F);
+		assertTrue(combat.offers().isEmpty());
+		assertTrue(cooldowns.isEmpty());
+		assertFalse(combat.command(SPIN.id, queen));
+		queen.yRotO = queen.yBodyRotO = -85;
+		queen.yHeadRotO = -80;
+		tick(1);
+		verify(queen, never()).triggerAnim(anyString(), anyString());
+		assertTrue(cooldowns.isEmpty());
+		queen.yHeadRotO = -88;
+		tick(2);
+		verify(queen).triggerAnim("main", LASER.animation);
+		assertEquals(230, remaining(LASER));
+		assertTrue(combat.castingBeam());
+		assertEquals(Map.of(LASER.id, 200L), cooldowns);
+		move(target, new Vec3(0, 0, 3));
+		queen.yRotO = queen.yBodyRotO = queen.yHeadRotO = 0;
+		tick(21);
+		verify(target, never()).hurtServer(any(), any(), anyFloat());
+		tick(22);
+		verify(target).hurtServer(eq(level), any(), eq(4F));
+	}
+
+	@Test
+	void automaticAimTurnsTowardsThePitchLimitWithoutQueuingACommand() {
+		move(target, new Vec3(0, 10, 2));
+		assertFalse(combat.start(LASER, target));
+		verify(queen).setXRot(-32F);
+		assertEquals(0, remaining(LASER));
+		assertTrue(cooldowns.isEmpty());
+		queen.xRotO = -32;
+		assertTrue(combat.start(LASER, target));
+		verify(queen).setXRot(-45F);
+		assertEquals(230, remaining(LASER));
+	}
+
+	@Test
+	void losingSightReplacingOrInterruptingAPendingBeamDoesNotSpendItsCooldown() {
+		move(target, new Vec3(10, 0, 0));
+		assertTrue(combat.command(LASER.id, target));
+		when(queen.hasLineOfSight(target)).thenReturn(false);
+		tick(1);
+		assertEquals(0, remaining(LASER));
+		when(queen.hasLineOfSight(target)).thenReturn(true);
+		assertTrue(combat.command(LASER.id, target));
+		var id = target.getUUID();
+		var replacement = enemy(0, 12);
+		when(replacement.getUUID()).thenReturn(id);
+		when(level.getEntity(id)).thenReturn(replacement);
+		tick(2);
+		assertFalse(combat.command(LASER.id, target));
+		move(replacement, new Vec3(12, 0, 0));
+		assertTrue(combat.command(LASER.id, replacement));
+		combat.interrupt();
+		queen.yRotO = queen.yBodyRotO = queen.yHeadRotO = -90;
+		tick(3);
+		assertTrue(cooldowns.isEmpty());
+		verify(queen, never()).triggerAnim(anyString(), anyString());
+	}
+
+	@Test
+	void laserTracksDuringWindupAndSlowsAfterTwentyContactTicks() {
+		assertTrue(combat.command(LASER.id, target));
+		move(target, new Vec3(10, 0, 0));
+		tick(1);
+		verify(queen).setYRot(-8F);
+		move(target, new Vec3(0, 0, 10));
+		for (int time = 20; time < 40; time++) tick(time);
+		move(target, new Vec3(-8, 0, 0));
+		tick(40);
+		verify(queen).setYRot(5F);
+		verify(target, times(20)).hurtServer(eq(level), any(), eq(4F));
+		assertEquals(190, remaining(LASER));
+	}
+
+	@Test
+	void invalidTargetCannotSteerOrTakeDamageAndAnotherEnemyCanStillCrossTheRay() {
+		when(target.attackable()).thenReturn(false);
+		assertFalse(combat.command(LASER.id, target));
+		when(target.attackable()).thenReturn(true);
+		when(target.isAttackable()).thenReturn(false);
+		assertFalse(combat.command(LASER.id, target));
+		when(target.isAttackable()).thenReturn(true);
+		assertTrue(combat.command(LASER.id, target));
+		when(queen.isAlliedTo(target)).thenReturn(true);
+		var crossing = enemy(0, 8);
+		queen.yRotO = 23;
+		queen.xRotO = 12;
+		var direction = Vec3.directionFromRotation(queen.xRotO, queen.yRotO);
+		when(queen.getLookAngle()).thenReturn(direction);
+		move(crossing, direction.scale(8));
+		tick(20);
+		verify(queen).setYRot(23F);
+		verify(queen).setXRot(12F);
+		verify(target, never()).hurtServer(any(), any(), anyFloat());
+		verify(crossing).hurtServer(eq(level), any(), eq(4F));
+	}
+
+	@Test
+	void interruptionDuringFirstLaserHitStopsTheRestOfTheSameRay() {
+		var behind = enemy(0, 15);
+		when(target.hurtServer(eq(level), any(), eq(4F))).thenAnswer(call -> {
+			combat.interrupt();
+			return true;
+		});
+		assertTrue(combat.command(LASER.id, target));
+		tick(20);
+		tick(21);
+		verify(target).hurtServer(eq(level), any(), eq(4F));
+		verify(behind, never()).hurtServer(any(), any(), anyFloat());
+		verify(queen).stopTriggeredAnim("main", null);
+		assertFalse(combat.castingBeam());
+		assertEquals(Map.of(LASER.id, 60L), cooldowns);
+	}
+
+	@Test
+	void cataclysmFollowsTheOriginalTargetWithItsOwnTurnRateAndStopsOnStun() {
+		when(queen.phase()).thenReturn(3);
+		assertTrue(combat.command(CATACLYSM_BEAM.id, target));
+		move(target, new Vec3(-10, 0, 0));
+		tick(23);
+		verify(queen).setYRot(11F);
+		move(target, new Vec3(0, 0, 10));
+		tick(24);
+		verify(queen).triggerAnim("main", CATACLYSM_BEAM.animation);
+		move(target, new Vec3(10, 0, 0));
+		tick(25);
+		verify(queen).setYRot(-11F);
+		when(queen.getEffect(Stun.EFFECT)).thenReturn(new MobEffectInstance(Stun.EFFECT, 10, 2));
+		tick(26);
+		move(target, new Vec3(0, 0, 10));
+		tick(28);
+		verify(target).hurtServer(eq(level), any(), eq(7.2F));
+		assertEquals(Map.of(CATACLYSM_BEAM.id, 180L), cooldowns);
 	}
 
 	@Test

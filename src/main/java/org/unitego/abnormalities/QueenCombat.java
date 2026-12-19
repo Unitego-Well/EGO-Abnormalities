@@ -30,6 +30,7 @@ final class QueenCombat {
 	private final QueenLines lines = new QueenLines();
 	private final int[] weights = new int[QueenSkill.ALL.size()];
 	private QueenCast active;
+	private PendingAim pendingAim;
 	private long continueAttackUntil;
 	private long combatStart = -1;
 	private long nextDecision;
@@ -40,9 +41,20 @@ final class QueenCombat {
 	private final Set<UUID> pendingMarks = new LinkedHashSet<>();
 	private long legacyMarkUntil;
 
+	private record PendingAim(QueenSkill skill, LivingEntity target) { }
+
 	QueenCombat(AnimatedSpecimen queen) {
 		this.queen = queen;
 		flight = new QueenFlight(queen);
+	}
+
+	static boolean canAct(AnimatedSpecimen queen) {
+		return queen.isAlive() && !queen.isRemoved() && !queen.isNoAi() && !ResourceBreaks.preventsCombat(queen)
+				&& !queen.getPersistentData().contains("containment:core");
+	}
+
+	boolean castingBeam() {
+		return active != null && active.skill.continuousBeam();
 	}
 
 	void interrupt() {
@@ -54,6 +66,8 @@ final class QueenCombat {
 
 	private void resetCombat() {
 		flight.stop();
+		pendingAim = null;
+		if (active != null) active.stop();
 		active = null;
 		continueAttackUntil = 0;
 		combatStart = -1;
@@ -97,6 +111,7 @@ final class QueenCombat {
 	}
 
 	List<Offer> offers() {
+		if (pendingAim != null) return List.of();
 		long now = queen.level().getGameTime();
 		var offers = new ArrayList<Offer>();
 		for (var skill : QueenSkill.ALL) {
@@ -108,7 +123,7 @@ final class QueenCombat {
 
 	boolean command(Identifier id, Mob target) {
 		for (var skill : QueenSkill.ALL) {
-			if (skill.id.equals(id)) return start(skill, target);
+			if (skill.id.equals(id)) return start(skill, target, null, true);
 		}
 		return false;
 	}
@@ -119,49 +134,50 @@ final class QueenCombat {
 	}
 
 	boolean commandAt(Identifier id, Vec3 position) {
-		return position != null && commandPositionRange(id) > 0 && start(QueenSkill.STARFALL, null, position);
+		return position != null && commandPositionRange(id) > 0 && start(QueenSkill.STARFALL, null, position, true);
 	}
 
 	boolean start(QueenSkill skill, LivingEntity target) {
-		return start(skill, target, null);
+		return start(skill, target, null, false);
 	}
 
 	private boolean start(QueenSkill skill, LivingEntity target, Vec3 position) {
-		if (!(queen.level() instanceof ServerLevel level) || !queen.isAlive() || queen.isNoAi()
-				|| ResourceBreaks.preventsCombat(queen) || !skill.supports(queen.phase()) || queen.getPersistentData().contains("containment:core")) {
-			return false;
-		}
+		return start(skill, target, position, false);
+	}
+
+	private boolean start(QueenSkill skill, LivingEntity target, Vec3 position, boolean commanded) {
+		if (!(queen.level() instanceof ServerLevel level) || pendingAim != null || !canAct(queen)
+				|| !skill.supports(queen.phase())) return false;
 
 		long now = level.getGameTime();
 		if (remaining(skill, now) > 0) return false;
 		if (position == null && skill.range > 0 && (target == null || !QueenEffects.valid(queen, target, level)
-				|| !skill.reaches(queen.distanceTo(target)) || !queen.hasLineOfSight(target))) {
-			return false;
-		}
-		if (skill == QueenSkill.PURIFICATION && !QueenEffects.needsPurification(queen)) {
-			return false;
+				|| !skill.reaches(Math.sqrt(queen.distanceToSqr(target))) || !queen.hasLineOfSight(target))) return false;
+		if (skill == QueenSkill.PURIFICATION && !QueenEffects.needsPurification(queen)) return false;
+		if (position == null && !QueenBeams.prepareAim(queen, skill, target)) {
+			if (!commanded) {
+				nextDecision = now + 1;
+				return false;
+			}
+			pendingAim = new PendingAim(skill, target);
+			queen.getNavigation().stop();
+			if (queen.hovering()) queen.hover(Vec3.ZERO);
+			return true;
 		}
 
 		var cast = new QueenCast(new QueenEffects(level, queen), skill, now,
 				skill == QueenSkill.ATTACK && (active != null || continueAttackUntil > now));
-		if (!cast.prepare(target, position)) {
-			return false;
-		}
+		if (!cast.prepare(target, position)) return false;
 		if (active != null) {
 			finish(skill == QueenSkill.ATTACK, now);
-			if (skill != QueenSkill.ATTACK) {
-				endAttackSequence();
-			}
+			if (skill != QueenSkill.ATTACK) endAttackSequence();
 		}
-		if (skill == QueenSkill.ATTACK) {
-			continueAttackUntil = 0;
-		}
-		if (skill == QueenSkill.HELIX_BEAM) {
-			entryBurst = false;
-		}
+		if (skill == QueenSkill.ATTACK) continueAttackUntil = 0;
+		if (skill == QueenSkill.HELIX_BEAM) entryBurst = false;
 		active = cast;
 		EntitySkillCooldownClock.set(queen, skill.id, skill.cooldown);
 		queen.getNavigation().stop();
+		if (skill.continuousBeam()) queen.setDeltaMovement(Vec3.ZERO);
 		if (skill == QueenSkill.DASH || skill == QueenSkill.HATRED_CHARGE || skill == QueenSkill.BLINK) flight.stop();
 		else if (queen.hovering()) queen.hover(Vec3.ZERO);
 		queen.triggerAnim("main", cast.animation(queen.phase()));
@@ -176,8 +192,8 @@ final class QueenCombat {
 	void tick(ServerLevel level) {
 		long now = level.getGameTime();
 		if (!pendingMarks.isEmpty()) restoreMarks(level, now);
-		if (!queen.isAlive() || queen.isNoAi() || ResourceBreaks.preventsCombat(queen) || queen.getPersistentData().contains("containment:core")) {
-			if (active != null || combatStart >= 0 || continueAttackUntil > 0) interrupt();
+		if (!canAct(queen)) {
+			if (active != null || pendingAim != null || combatStart >= 0 || continueAttackUntil > 0) interrupt();
 			return;
 		}
 		if (continueAttackUntil > 0 && now >= continueAttackUntil) {
@@ -185,11 +201,18 @@ final class QueenCombat {
 		}
 		if (active != null) {
 			var cast = active;
+			if (castingBeam()) queen.getNavigation().stop();
 			boolean valid = cast.advance(now);
 			// 伤害回调可能触发反伤、转阶段或眩晕，已经取消的动作不能再次完成。
-			if (active == cast && (!valid || now >= cast.endsAt)) {
-				finish(valid, now);
-			}
+			if (active != cast) return;
+			if (!canAct(queen)) interrupt();
+			else if (!valid || now >= cast.endsAt) finish(valid, now);
+			return;
+		}
+		if (pendingAim != null) {
+			var request = pendingAim;
+			pendingAim = null;
+			start(request.skill(), request.target(), null, true);
 			return;
 		}
 		var target = queen.getTarget();
@@ -275,9 +298,9 @@ final class QueenCombat {
 					&& start(QueenSkill.DAMAGE_REDUCTION, target)) return;
 			if (!markedTarget && start(QueenSkill.MARK, target)) return;
 			if (distance >= 24 && start(QueenSkill.TELEPORT, target)) return;
-			if (now - combatStart >= (phase == 1 ? 240 : 80) && (phase == 2 || markedTarget || queen.getRandom().nextFloat() < 0.25F)
-					&& start(QueenSkill.LASER, target)) {
-				offensiveCast(now);
+			if (now - combatStart >= (phase == 1 ? 240 : 80) && QueenSkill.LASER.reaches(distance)
+					&& remaining(QueenSkill.LASER, now) == 0 && (phase == 2 || markedTarget || queen.getRandom().nextFloat() < 0.25F)) {
+				if (start(QueenSkill.LASER, target)) offensiveCast(now);
 				return;
 			}
 		}

@@ -14,6 +14,7 @@ import net.minecraft.world.effect.MobEffectCategory;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -22,6 +23,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.combat.CombatParticipant;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.control.Stun;
@@ -57,15 +59,20 @@ final class QueenEffects {
 	}
 
 	static boolean valid(AnimatedSpecimen queen, LivingEntity target, ServerLevel level) {
-		return target != queen && target.level() == level && target.isAlive() && !target.isSpectator()
-				&& queen.canAttack(target) && !queen.isAlliedTo(target)
-				&& !CombatRelations.get(level.getServer()).allied(queen.getUUID(), target.getUUID());
+		if (target == null || target == queen || target.level() != level || !target.isAlive() || target.isRemoved()
+				|| target.isSpectator() || !target.isAttackable() || !target.attackable()
+				|| level.getEntity(target.getUUID()) != target
+				|| target instanceof Player player && (player.isCreative() || !queen.hostile())
+				|| !queen.canAttack(target) || queen.isAlliedTo(target)
+				|| target instanceof CombatParticipant ally && ally.isNaturalCombatAlly(queen)) return false;
+		if (target instanceof OwnableEntity owned && owned.getRootOwner() instanceof LivingEntity owner
+				&& (owner == queen || queen.isAlliedTo(owner.getTeam()))) return false;
+		return !CombatRelations.get(level.getServer()).allied(queen.getUUID(), target.getUUID());
 	}
 
 	static List<LivingEntity> near(ServerLevel level, AnimatedSpecimen queen, Vec3 center, double radius) {
 		return level.getEntitiesOfClass(LivingEntity.class, new AABB(center, center).inflate(radius),
-				entity -> entity.distanceToSqr(center) <= radius * radius && valid(queen, entity, level)
-						&& (!(entity instanceof Player) || queen.hostile()) && queen.hasLineOfSight(entity));
+				entity -> entity.distanceToSqr(center) <= radius * radius && valid(queen, entity, level) && queen.hasLineOfSight(entity));
 	}
 
 	List<LivingEntity> targets(LivingEntity primary, double range) {
@@ -86,8 +93,7 @@ final class QueenEffects {
 
 	List<LivingEntity> contacts(Pose pose) {
 		return level.getEntitiesOfClass(LivingEntity.class, HitboxGeometry.boundingBox(pose),
-				entity -> (!(entity instanceof Player) || queen.hostile()) && valid(queen, entity, level)
-						&& HitboxGeometry.intersects(pose, entity.getBoundingBox()));
+				entity -> valid(queen, entity, level) && HitboxGeometry.intersects(pose, entity.getBoundingBox()));
 	}
 
 	boolean hit(LivingEntity target, double factor) {

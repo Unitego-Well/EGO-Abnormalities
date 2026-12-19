@@ -19,7 +19,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MoverType;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -30,7 +29,6 @@ import net.minecraft.world.phys.Vec3;
 import org.unitego.abnormalities.CatalogEntities.Signature;
 import org.unitego.abnormalities.CatalogEntities.StandIn;
 import org.unitego.abnormalities.CatalogEntities.Visual;
-import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.control.Stun;
@@ -79,10 +77,9 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills
 	int phase() { return getEntityData().get(PHASE); }
 	boolean phaseProtected() { return protectedTicks > 0; }
 	boolean hovering() { return getEntityData().get(HOVERING); }
-	boolean starsActive() { return combat != null && isAlive() && !isNoAi() && !ResourceBreaks.preventsCombat(this) && !getPersistentData().contains("containment:core"); }
+	boolean starsActive() { return combat != null && QueenCombat.canAct(this); }
 	boolean starTarget(LivingEntity target) {
-		return starsActive() && level() instanceof ServerLevel level && (!(target instanceof Player) || hostile())
-				&& QueenEffects.valid(this, target, level);
+		return starsActive() && level() instanceof ServerLevel level && QueenEffects.valid(this, target, level);
 	}
 
 	void hover(Vec3 velocity) {
@@ -95,6 +92,10 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills
 	}
 
 	@Override public void travel(Vec3 movement) {
+		if (combat != null && combat.castingBeam() && !isNoAi()) {
+			setDeltaMovement(Vec3.ZERO);
+			return;
+		}
 		if (!hovering() || level().isClientSide() || isNoAi()) {
 			super.travel(movement);
 			return;
@@ -177,6 +178,11 @@ final class AnimatedSpecimen extends StandIn implements GeoEntity, CommandSkills
 	@Override void escaped(boolean active) {
 		super.escaped(active);
 		if (!active && combat != null) combat.interrupt();
+	}
+
+	@Override public void onRemovedFromLevel() {
+		if (combat != null && level() instanceof ServerLevel) combat.interrupt();
+		super.onRemovedFromLevel();
 	}
 
 	@Override public void interruptForStun() {
